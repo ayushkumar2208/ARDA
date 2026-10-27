@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>ARDA - Autonomous Research & Development Agent</title>
+
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='1.8'%3E%3Cellipse cx='16' cy='16' rx='11' ry='4.4'/%3E%3Cellipse cx='16' cy='16' rx='11' ry='4.4' transform='rotate(60 16 16)'/%3E%3Cellipse cx='16' cy='16' rx='11' ry='4.4' transform='rotate(120 16 16)'/%3E%3C/g%3E%3Ccircle cx='16' cy='16' r='2.2' fill='%23fff'/%3E%3C/svg%3E">
+
+</head>
+
+<body>
+
+<div class="app panel-closed">
+
+    <!-- =========================================================
+         LEFT SIDEBAR
+    ========================================================== -->
+    <aside class="sidebar">
+
+        <div class="brand">
+            <div class="brand-logo">
+                <svg viewBox="0 0 32 32" aria-hidden="true" class="brand-svg">
+                    <ellipse cx="16" cy="16" rx="13" ry="5.2"/>
+                    <ellipse cx="16" cy="16" rx="13" ry="5.2" transform="rotate(60 16 16)"/>
+                    <ellipse cx="16" cy="16" rx="13" ry="5.2" transform="rotate(120 16 16)"/>
+                    <circle cx="16" cy="16" r="2.4" fill="currentColor" stroke="none"/>
+                </svg>
+            </div>
+
+            <div>
+                <h1>ARDA</h1>
+                <p data-i18n="brand.sub">Research Assistant</p>
+            </div>
+        </div>
+
+        <button class="new-research-btn">
+            <span>＋</span>
+            <span data-i18n="btn.newResearch">New Research</span>
+        </button>
+
+        <nav class="main-nav">
+
+            <a href="#" class="nav-item" data-view="home">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/></svg></span>
+                <span data-i18n="nav.home">Home</span>
+            </a>
+
+            <a href="#" class="nav-item active" data-view="chat">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>
+                <span data-i18n="nav.chat">Research Chat</span>
+            </a>
+
+            <a href="#" class="nav-item" data-view="library">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4v16H5z"/><path d="M11 4h4v16h-4z"/><path d="M17.2 5.5l3.6 1-3.4 13.5-3.6-1z"/></svg></span>
+                <span data-i18n="nav.library">Library</span>
+            </a>
+
+            <a href="#" class="nav-item" data-view="datasets">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg></span>
+                <span data-i18n="nav.datasets">Datasets</span>
+            </a>
+
+            <a href="#" class="nav-item" data-view="experiments">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v6L5 18.5A1.5 1.5 0 0 0 6.3 21h11.4a1.5 1.5 0 0 0 1.3-2.5L14 9V3"/><path d="M7.5 15h9"/></svg></span>
+                <span data-i18n="nav.experiments">Experiments</span>
+            </a>
+
+            <a href="#" class="nav-item" data-view="reports">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/></svg></span>
+                <span data-i18n="nav.reports">Reports</span>
+            </a>
+
+            <a href="#" class="nav-item" data-view="templates">
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/></svg></span>
+                <span data-i18n="nav.templates">Templates</span>
+            </a>
+
+        </nav>
+
+        <div class="sidebar-divider"></div>
+
+        <!-- Recent Research -->
+        <div class="recent-header">
+            <span data-i18n="recent.title">Recent Research</span>
+            <span>⌕</span>
+        </div>
+
+        <div class="recent-research" id="recentList"></div>
+
+        <a href="#" class="view-all"><span data-i18n="recent.viewAll">View All</span> →</a>
+
+        <!-- Sidebar bottom: Settings, Help, User -->
+        <div class="sidebar-bottom">
+
+            <a href="#" class="nav-item" data-open-settings>
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg></span>
+                <span data-i18n="nav.settings">Settings</span>
+            </a>
+
+
+            <a href="#" class="nav-item" data-open-help>
+                <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.7.4-1.1.9-1.1 1.8"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg></span>
+                <span data-i18n="nav.help">Help</span>
+            </a>
+
+            <div class="user-profile">
+
+                <div class="user-avatar" data-profile-initial>D</div>
+
+                <div>
+                    <strong data-profile-name>Research User</strong>
+                    <small data-profile-role>Researcher</small>
+                </div>
+
+            </div>
+
+        </div>
+
+    </aside>
+
+
+    <!-- =========================================================
+         MAIN RESEARCH AREA
+    ========================================================== -->
+    <main class="research-area is-start" id="researchArea">
+
+        <!-- Header -->
+        <header class="research-header">
+
+            <div class="header-title">
+
+                <h2>Autonomous Research &amp; Development Agent</h2>
+
+                <p data-i18n="header.sub">From idea to experiment — backed by real research.</p>
+
+            </div>
+
+            <div class="header-actions">
+
+                <button class="engine-btn">
+                    ◈ ARDA Research Engine
+                    <span>▼</span>
+                </button>
+
+                <button type="button" class="icon-btn" id="panelToggle" title="Show / hide results" aria-label="Show or hide results panel">◧</button>
+
+                <button class="share-btn">
+                    ↗ <span data-i18n="btn.share">Share</span>
+                </button>
+
+                <button type="button" class="header-avatar" data-open-settings aria-label="Open settings" data-profile-initial>D</button>
+
+            </div>
+
+        </header>
+
+
+        <!-- =====================================================
+             CHAT / RESEARCH CONTENT
+        ====================================================== -->
+        <!-- Start screen (shown before any research) -->
+        <div class="start-screen">
+            <h2 data-i18n="start.title">What's on your mind today?</h2>
+        </div>
+
+
+        <!-- =====================================================
+             CONVERSATION (built by js/research.js)
+        ====================================================== -->
+        <section class="research-content" id="conversation"></section>
+
+
+        <!-- Pages: Home, Library, Datasets, ... (built by js/pages.js) -->
+        <section class="page-view" id="pageView"></section>
+
+
+        <!-- =====================================================
+             CHAT INPUT
+        ====================================================== -->
+        <div class="chat-container">
+
+            <div class="attachment-chips" id="attachmentChips"></div>
+
+            <div class="plus-menu" id="plusMenu" hidden>
+                <button type="button" data-plus="pdf">Attach PDF</button>
+                <button type="button" data-plus="dataset">Upload dataset</button>
+                <button type="button" data-plus="library">Add from Library</button>
+            </div>
+
+            <textarea
+                class="chat-input"
+                placeholder="Ask ARDA anything about your research..."
+                data-i18n-placeholder="chat.placeholder"
+            ></textarea>
+
+            <div class="chat-toolbar">
+
+                <div class="chat-tools">
+
+                    <button type="button" class="plus-btn" id="plusBtn" aria-label="Add files">+</button>
+
+                    <button type="button" class="tool-btn" id="attachPdfBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7"/></svg> <span data-i18n="chat.attach">Attach PDF</span></button>
+
+                    <button type="button" class="tool-btn" id="uploadDatasetBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 15h16M10 5v14"/></svg> <span data-i18n="chat.dataset">Upload Dataset</span></button>
+
+                    <button class="tool-btn" id="webSearchBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg> <span data-i18n="chat.web">Web Search</span></button>
+
+                </div>
+
+                <div class="chat-send-area">
+
+                    <span data-i18n="chat.deep">Deep Research</span>
+
+                    <label class="switch">
+                        <input type="checkbox" id="deepResearchToggle" checked>
+                        <span class="slider"></span>
+                    </label>
+
+                    <button class="send-btn">➤</button>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </main>
+
+
+    <!-- =========================================================
+         RIGHT PANEL
+    ========================================================== -->
+    <aside class="right-panel" id="rightPanel">
+
+        <!-- Research Details -->
+        <section class="right-card research-details">
+
+            <div class="right-card-header">
+
+                <h2 data-i18n="panel.details">Research Details</h2>
+
+                <button type="button" class="edit-btn" id="detailsEdit">✎ Edit</button>
+
+            </div>
+
+            <div id="detailsBody"></div>
+
+        </section>
+
+
+        <!-- Real-time Progress -->
+        <section class="right-card progress-card">
+
+            <div class="progress-header">
+                <h2 data-i18n="panel.progress">Real-time Progress</h2>
+                <strong id="progressPercent">0%</strong>
+            </div>
+
+            <div class="progress-bar">
+                <div class="progress-fill" id="progressFill" style="width:0%;"></div>
+            </div>
+
+            <div class="progress-list" id="progressList"></div>
+
+        </section>
+
+
+        <!-- Tabs -->
+        <section class="right-card research-tabs">
+
+            <div class="tabs">
+
+                <button type="button" class="tab active" data-tab="papers" data-i18n="tab.papers">Papers</button>
+
+                <button type="button" class="tab" data-tab="evidence" data-i18n="tab.evidence">Evidence</button>
+
+                <button type="button" class="tab" data-tab="experiments" data-i18n="tab.experiments">Experiments</button>
+
+                <button type="button" class="tab" data-tab="report" data-i18n="tab.report">Report</button>
+
+            </div>
+
+            <div class="tab-content" id="tabContent"></div>
+
+        </section>
+
+
+        <!-- Experiment results preview -->
+        <section class="right-card experiment-preview">
+
+            <div class="right-card-header">
+
+                <h2 data-i18n="panel.results">Experiment Results</h2>
+
+                <button type="button" class="view-results" id="viewResults">View Full Results</button>
+
+            </div>
+
+            <div class="result-placeholder">
+
+                <div class="result-number" id="resultNumber">—</div>
+
+                <p id="resultCaption">Experiment pending</p>
+
+            </div>
+
+        </section>
+
+    </aside>
+
+</div>
+
+
+<!-- =============================================================
+     SETTINGS POPUP
+============================================================== -->
+<div class="settings-modal" id="settingsModal" hidden>
+
+    <div class="settings-overlay" data-close-settings></div>
+
+    <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+
+        <button type="button" class="settings-close" data-close-settings aria-label="Close settings">✕</button>
+
+        <!-- Left menu -->
+        <aside class="settings-nav">
+
+            <h2 class="settings-title" id="settingsTitle" data-i18n="set.title">Settings</h2>
+
+            <button type="button" class="settings-nav-item active" data-settings-tab="general">
+                <span class="nav-icon">⚙</span>
+                <span data-i18n="set.general">General</span>
+            </button>
+
+            <button type="button" class="settings-nav-item" data-settings-tab="profile">
+                <span class="nav-icon">☺</span>
+                <span data-i18n="set.profile">Profile</span>
+            </button>
+
+            <button type="button" class="settings-nav-item" data-settings-tab="research">
+                <span class="nav-icon">◈</span>
+                <span data-i18n="set.research">Research</span>
+            </button>
+
+            <button type="button" class="settings-nav-item" data-settings-tab="data">
+                <span class="nav-icon">▤</span>
+                <span data-i18n="set.data">Data controls</span>
+            </button>
+
+            <button type="button" class="settings-nav-item" data-settings-tab="account">
+                <span class="nav-icon">◯</span>
+                <span data-i18n="set.account">Account</span>
+            </button>
+
+        </aside>
+
+        <!-- Right content -->
+        <div class="settings-body">
+
+            <!-- ================= GENERAL ================= -->
+            <section class="settings-panel active" id="settings-general">
+
+                <h3 class="settings-heading" data-i18n="set.general">General</h3>
+
+                <div class="settings-card">
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="set.theme">Theme</strong>
+                            <small id="themeHint">Auto follows your device setting.</small>
+                        </div>
+
+                        <div class="theme-options" role="group" aria-label="Theme">
+                            <button type="button" class="theme-option" data-theme-value="light" data-i18n="theme.light">Light</button>
+                            <button type="button" class="theme-option" data-theme-value="dark" data-i18n="theme.dark">Dark</button>
+                            <button type="button" class="theme-option" data-theme-value="system" data-i18n="theme.auto">Auto</button>
+                        </div>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="set.language">Language</strong>
+                            <small data-i18n="set.languageHint">Choose the language of the ARDA interface.</small>
+                        </div>
+
+                        <select class="settings-select" id="languageSelect"></select>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="set.enter">Press Enter to send</strong>
+                            <small data-i18n="set.enterHint">When off, Enter adds a new line and Ctrl+Enter sends.</small>
+                        </div>
+
+                        <label class="switch">
+                            <input type="checkbox" id="prefEnterToSend">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ================= PROFILE ================= -->
+            <section class="settings-panel" id="settings-profile">
+
+                <h3 class="settings-heading" data-i18n="set.profile">Profile</h3>
+
+                <div class="settings-card">
+
+                    <div class="settings-row profile-top">
+                        <div class="user-avatar profile-avatar" data-profile-initial>D</div>
+
+                        <div class="settings-row-text">
+                            <strong data-profile-name>Research User</strong>
+                            <small data-profile-role>Researcher</small>
+                        </div>
+                    </div>
+
+                    <div class="settings-row">
+                        <label class="settings-row-text" for="profileName">
+                            <strong data-i18n="pro.name">Name</strong>
+                        </label>
+                        <input type="text" class="settings-input" id="profileName" maxlength="40" autocomplete="off">
+                    </div>
+
+                    <div class="settings-row">
+                        <label class="settings-row-text" for="profileUsername">
+                            <strong data-i18n="pro.username">Username</strong>
+                        </label>
+                        <input type="text" class="settings-input" id="profileUsername" maxlength="30" autocomplete="off">
+                    </div>
+
+                    <div class="settings-row">
+                        <label class="settings-row-text" for="profileRole">
+                            <strong data-i18n="pro.role">Role</strong>
+                        </label>
+                        <select class="settings-select" id="profileRole">
+                            <option>Researcher</option>
+                            <option>Student</option>
+                            <option>Engineer</option>
+                            <option>Data Scientist</option>
+                            <option>Other</option>
+                        </select>
+                    </div>
+
+                    <div class="settings-row settings-row-end">
+                        <button type="button" class="settings-btn" id="profileSave" data-i18n="btn.save">Save</button>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ================= RESEARCH ================= -->
+            <section class="settings-panel" id="settings-research">
+
+                <h3 class="settings-heading" data-i18n="set.research">Research</h3>
+
+                <div class="settings-card">
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="res.deep">Deep Research by default</strong>
+                            <small data-i18n="res.deepHint">Start every chat with Deep Research turned on.</small>
+                        </div>
+
+                        <label class="switch">
+                            <input type="checkbox" id="prefDeepResearch">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="res.web">Web Search by default</strong>
+                            <small data-i18n="res.webHint">Allow ARDA to search the web for evidence.</small>
+                        </div>
+
+                        <label class="switch">
+                            <input type="checkbox" id="prefWebSearch">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="res.citation">Citation style</strong>
+                            <small data-i18n="res.citationHint">Shown in the Report tab.</small>
+                        </div>
+
+                        <select class="settings-select" id="prefCitation">
+                            <option>APA</option>
+                            <option>IEEE</option>
+                            <option>MLA</option>
+                            <option>Harvard</option>
+                        </select>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="res.notify">Notify when research completes</strong>
+                            <small data-i18n="res.notifyHint">Shows a browser notification.</small>
+                        </div>
+
+                        <label class="switch">
+                            <input type="checkbox" id="prefNotify">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ================= DATA CONTROLS ================= -->
+            <section class="settings-panel" id="settings-data">
+
+                <h3 class="settings-heading" data-i18n="set.data">Data controls</h3>
+
+                <div class="settings-card">
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="data.export">Export my data</strong>
+                            <small data-i18n="data.exportHint">Download your settings and research as a JSON file.</small>
+                        </div>
+
+                        <button type="button" class="settings-btn" id="exportData" data-i18n="btn.export">Export</button>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="data.clear">Clear chat history</strong>
+                            <small data-i18n="data.clearHint">Removes the messages you added in this session.</small>
+                        </div>
+
+                        <button type="button" class="settings-btn" id="clearChat" data-i18n="btn.clear">Clear</button>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="data.reset">Reset settings</strong>
+                            <small data-i18n="data.resetHint">Restore every setting to its default.</small>
+                        </div>
+
+                        <button type="button" class="settings-btn" id="resetSettings" data-i18n="btn.reset">Reset</button>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ================= ACCOUNT ================= -->
+            <section class="settings-panel" id="settings-account">
+
+                <h3 class="settings-heading" data-i18n="set.account">Account</h3>
+
+                <!-- Summary + email -->
+                <div class="settings-card">
+
+                    <div class="settings-row account-hero">
+
+                        <div class="user-avatar profile-avatar" data-profile-initial>D</div>
+
+                        <div class="settings-row-text">
+                            <strong data-profile-name>Research User</strong>
+                            <small>
+                                <span data-i18n="acc.memberSince">Member since</span>
+                                <span id="accMemberDate"></span>
+                            </small>
+                        </div>
+
+                        <span class="plan-badge" data-i18n="acc.plan">Researcher plan</span>
+
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="acc.email">Email</strong>
+                            <small data-profile-email>researcher@arda.app</small>
+                        </div>
+
+                        <button type="button" class="settings-btn" id="emailEditBtn" data-i18n="btn.change">Change</button>
+                    </div>
+
+                    <div class="settings-row email-editor" id="emailEditor" hidden>
+                        <input type="email" class="settings-input email-input" id="emailInput" autocomplete="off">
+
+                        <div class="settings-inline">
+                            <button type="button" class="settings-btn" id="emailSave" data-i18n="btn.save">Save</button>
+                            <button type="button" class="settings-btn" id="emailCancel" data-i18n="btn.cancel">Cancel</button>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- Security -->
+                <h4 class="settings-subheading" data-i18n="acc.security">Security</h4>
+
+                <div class="settings-card">
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="acc.password">Password</strong>
+                            <small data-i18n="acc.passwordHint">Use at least 8 characters.</small>
+                        </div>
+
+                        <button type="button" class="settings-btn" id="passwordEditBtn" data-i18n="btn.change">Change</button>
+                    </div>
+
+                    <div class="settings-row password-editor" id="passwordEditor" hidden>
+
+                        <div class="password-fields">
+                            <input type="password" class="settings-input full" id="pwCurrent"
+                                   autocomplete="current-password"
+                                   placeholder="Current password" data-i18n-placeholder="pw.current">
+                            <input type="password" class="settings-input full" id="pwNew"
+                                   autocomplete="new-password"
+                                   placeholder="New password" data-i18n-placeholder="pw.new">
+                            <input type="password" class="settings-input full" id="pwConfirm"
+                                   autocomplete="new-password"
+                                   placeholder="Confirm new password" data-i18n-placeholder="pw.confirm">
+                        </div>
+
+                        <div class="settings-inline">
+                            <button type="button" class="settings-btn" id="pwSave" data-i18n="btn.save">Save</button>
+                            <button type="button" class="settings-btn" id="pwCancel" data-i18n="btn.cancel">Cancel</button>
+                        </div>
+
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="acc.twofa">Two-factor authentication</strong>
+                            <small data-i18n="acc.twofaHint">Ask for a code when you sign in.</small>
+                        </div>
+
+                        <label class="switch">
+                            <input type="checkbox" id="prefTwoFactor">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong>
+                                <span class="device-dot"></span><span data-i18n="acc.device">This device</span>
+                            </strong>
+                            <small id="accDeviceInfo"></small>
+                        </div>
+
+                        <button type="button" class="settings-btn" id="logoutButton" data-i18n="acc.logout">Log out</button>
+                    </div>
+
+                </div>
+
+                <!-- Danger zone -->
+                <h4 class="settings-subheading" data-i18n="acc.dangerZone">Danger zone</h4>
+
+                <div class="settings-card settings-card-danger">
+
+                    <div class="settings-row">
+                        <div class="settings-row-text">
+                            <strong data-i18n="acc.delete">Delete account</strong>
+                            <small data-i18n="acc.deleteHint">Permanently removes your local ARDA data.</small>
+                        </div>
+
+                        <button type="button" class="settings-danger-btn" id="deleteAccount" data-i18n="btn.delete">Delete</button>
+                    </div>
+
+                </div>
+
+            </section>
+
+        </div>
+
+    </div>
+
+</div>
+
+<!-- Hidden file pickers used by the upload buttons -->
+<input type="file" id="pdfInput" accept=".pdf,application/pdf" multiple hidden>
+<input type="file" id="datasetInput" accept=".csv,.tsv,.json,.xlsx,.xls,.txt" multiple hidden>
+
+<!-- General pop-up (Help, file preview, Add from Library) -->
+<div class="app-dialog" id="appDialog" hidden>
+
+    <div class="settings-overlay" data-close-dialog></div>
+
+    <div class="app-dialog-box" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
+
+        <button type="button" class="settings-close" data-close-dialog aria-label="Close">✕</button>
+
+        <h2 class="app-dialog-title" id="appDialogTitle"></h2>
+
+        <div class="app-dialog-body" id="appDialogBody"></div>
+
+    </div>
+
+</div>
+
+<!-- Menu for a Recent Research item (Rename / Delete) -->
+<div class="project-menu" id="projectMenu" hidden>
+    <button type="button" data-action="rename" data-i18n="proj.rename">Rename</button>
+    <button type="button" data-action="delete" class="danger" data-i18n="proj.delete">Delete</button>
+</div>
+
+<!-- Small message that appears after saving, exporting, etc. -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+
+<!-- =============================================================
+     JAVASCRIPT
+============================================================== -->
+<script src="js/i18n.js"></script>
+<script src="js/app.js"></script>
+<script src="js/research.js"></script>
+<script src="js/files.js"></script>
+<script src="js/pages.js"></script>
+
+</body>
+</html>

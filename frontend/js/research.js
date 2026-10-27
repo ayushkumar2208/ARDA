@@ -1,0 +1,1468 @@
+/* ============================================================
+   ARDA - RESEARCH PROJECTS
+   - Start screen (like ChatGPT) with the input in the middle
+   - Every question becomes a research project (saved in browser)
+   - A simulated run goes through the 8 steps; when it finishes,
+     the results panel on the right opens by itself
+   - Recent Research list: open, rename, delete
+   When the backend is ready, only startRun() needs to change.
+   ============================================================ */
+
+const PROJECTS_KEY = "arda-projects";
+const PROJECTS_SEEDED_KEY = "arda-projects-seeded";
+const STEP_MS = 1300;
+
+const ARDA_API_BASE =
+    window.ARDA_API_BASE ||
+    "http://127.0.0.1:8000/api";
+    
+const RESEARCH_STEPS = [
+    { label: "Literature<br>Search",  title: "Literature Search",           text: "Research papers relevant to the topic have been identified.",       icon: "⌕" },
+    { label: "Evidence<br>Retrieval", title: "Evidence Retrieval (RAG)",    text: "Relevant research evidence has been retrieved from the literature.", icon: "▤" },
+    { label: "Evidence<br>Analysis",  title: "Evidence Analysis",           text: "Findings from the retrieved literature were analyzed and compared.", icon: "◈" },
+    { label: "Research<br>Gap",       title: "Research Gap",                text: "Candidate research gaps were identified from the analyzed evidence.", icon: "◇" },
+    { label: "Hypothesis",            title: "Hypothesis",                  text: "A testable hypothesis was formulated.",                              icon: "💡" },
+    { label: "Experiment",            title: "Experiment",                  text: "The approaches were evaluated on the same dataset and conditions.",  icon: "▱" },
+    { label: "Results &<br>Evaluation", title: "Results & Evaluation",      text: "Metrics were computed and compared across the approaches.",          icon: "▰" },
+    { label: "Final Report",          title: "Final Report",                text: "The research report is ready.",                                      icon: "□" }
+];
+
+let ARDA_PROJECTS = [];
+let activeProjectId = null;
+let panelOpen = false;
+let currentTab = "papers";
+let editingDetails = false;
+let runTimer = null;
+let runProject = null;
+let menuProjectId = null;
+let currentView = "chat";
+
+
+/* ---------------- helpers ---------------- */
+
+function attrText(text) {
+
+    return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;");
+
+}
+
+function refreshPage() {
+
+    if (typeof renderView === "function") {
+
+        renderView(true);
+
+    }
+
+}
+
+function takePending() {
+
+    return typeof takePendingAttachments === "function" ? takePendingAttachments() : [];
+
+}
+
+function currentOptions() {
+
+    const toggle = document.getElementById("deepResearchToggle");
+
+    const web = document.getElementById("webSearchBtn");
+
+    return {
+        deep: toggle ? toggle.checked : true,
+        web: web ? web.classList.contains("active") : false
+    };
+
+}
+
+function chipsHTML(files, options) {
+
+    let html = "";
+
+    (files || []).forEach(function (f) {
+
+        html += '<span class="chip">' + (f.kind === "pdf" ? "PDF" : "DATA") + " · " + escapeHTML(f.name) + "</span>";
+
+    });
+
+    if (options && options.deep) { html += '<span class="chip">Deep Research</span>'; }
+
+    if (options && options.web) { html += '<span class="chip">Web Search</span>'; }
+
+    return html ? '<div class="chip-row">' + html + "</div>" : "";
+
+}
+
+function getActive() {
+
+    return ARDA_PROJECTS.find(function (p) { return p.id === activeProjectId; }) || null;
+
+}
+
+function timeOf(iso) {
+
+    return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+}
+
+function formatDate(iso) {
+
+    const date = new Date(iso);
+
+    if (date.toDateString() === new Date().toDateString()) {
+
+        return "Today, " + timeOf(iso);
+
+    }
+
+    return date.toLocaleDateString(
+        document.documentElement.lang || "en",
+        { month: "short", day: "numeric", year: "numeric" }
+    );
+
+}
+
+function shortTitle(question) {
+
+    let text = question.replace(/\s+/g, " ").trim().replace(/[.?!:;,]+$/, "");
+
+    if (text.length > 44) {
+
+        text = text.slice(0, 44);
+
+        const space = text.lastIndexOf(" ");
+
+        if (space > 20) {
+
+            text = text.slice(0, space);
+
+        }
+
+        text += "…";
+
+    }
+
+    return text.charAt(0).toUpperCase() + text.slice(1);
+
+}
+
+
+/* ---------------- data ---------------- */
+
+function makeResult(topic, isMain) {
+
+    const result = JSON.parse(JSON.stringify({
+        papers: ARDA_DATA.papers,
+        evidence: ARDA_DATA.evidence,
+        experiments: ARDA_DATA.experiments,
+        hypothesis: ARDA_DATA.hypothesis,
+        report: ARDA_DATA.report
+    }));
+
+    if (!isMain) {
+
+        result.hypothesis =
+            "Different approaches to “" + topic + "” will produce measurable differences " +
+            "when evaluated under the same dataset and conditions.";
+
+        result.report.summary =
+            "This report presents a structured investigation of “" + topic + "”.";
+
+        result.report.problem =
+            "Determine whether different approaches to “" + topic + "” produce measurable differences.";
+
+    }
+
+    return result;
+
+}
+
+function makeProject(question, title, createdAt, done, isMain) {
+
+    return {
+        id: "p" + Date.now() + Math.floor(Math.random() * 1000),
+        title: title,
+        question: question,
+        createdAt: createdAt,
+        status: done ? "done" : "running",
+        step: done ? RESEARCH_STEPS.length : 0,
+        details: {
+            topic: isMain ? ARDA_DATA.research.topic : title,
+            domain: isMain ? ARDA_DATA.research.domain : "General research",
+            objective: isMain ? ARDA_DATA.research.objective : question,
+            constraints: ARDA_DATA.research.constraints
+        },
+        followups: [],
+        files: [],
+        options: { deep: true, web: false },
+        result: makeResult(title, isMain)
+    };
+
+}
+
+function seedProjects() {
+
+    const samples = [
+        ["RAG Embedding Performance", new Date().toISOString(), true,
+            "Investigate whether different embedding models affect RAG retrieval performance. " +
+            "Compare at least 3 embedding models and provide experimental results."],
+        ["LLM for Healthcare QA", "2025-03-12T09:00:00", false, ""],
+        ["Agentic AI for Automation", "2025-03-08T09:00:00", false, ""],
+        ["Fairness in NLP Models", "2025-03-05T09:00:00", false, ""],
+        ["Multimodal Retrieval Study", "2025-03-01T09:00:00", false, ""]
+    ];
+
+    return samples.map(function (s, index) {
+
+        const question = s[3] || "Investigate: " + s[0] + ".";
+
+        const project = makeProject(question, s[0], s[1], true, s[2]);
+
+        project.id = "seed" + index;
+
+        return project;
+
+    });
+
+}
+
+function loadProjects() {
+
+    let projects = null;
+
+    try {
+
+        projects = JSON.parse(localStorage.getItem(PROJECTS_KEY));
+
+        if (!projects && !localStorage.getItem(PROJECTS_SEEDED_KEY)) {
+
+            projects = seedProjects();
+
+            localStorage.setItem(PROJECTS_SEEDED_KEY, "1");
+
+        }
+
+    }
+    catch (error) {
+
+        projects = null;
+
+    }
+
+    ARDA_PROJECTS = Array.isArray(projects) ? projects : [];
+
+    // a run cannot continue after a refresh, so finish it
+    ARDA_PROJECTS.forEach(function (p) {
+
+        if (p.status === "running") {
+
+            p.status = "done";
+
+            p.step = RESEARCH_STEPS.length;
+
+        }
+
+    });
+
+    saveProjects();
+
+}
+
+function saveProjects() {
+
+    try {
+
+        localStorage.setItem(PROJECTS_KEY, JSON.stringify(ARDA_PROJECTS));
+
+    }
+    catch (error) {
+
+        console.log("Could not save research.");
+
+    }
+
+}
+
+
+/* ---------------- running a research ---------------- */
+
+function stopRun() {
+
+    if (runTimer) {
+
+        clearInterval(runTimer);
+
+        runTimer = null;
+
+    }
+
+    if (runProject && runProject.status === "running") {
+
+        runProject.status = "done";
+
+        runProject.step = RESEARCH_STEPS.length;
+
+    }
+
+    runProject = null;
+
+}
+
+function startRun(project) {
+
+    stopRun();
+
+    runProject = project;
+
+    project.status = "running";
+
+    project.step = 0;
+
+    saveProjects();
+
+    renderAll();
+
+
+    runTimer = setInterval(function () {
+
+        if (ARDA_PROJECTS.indexOf(project) === -1) {
+
+            clearInterval(runTimer);
+
+            runTimer = null;
+
+            runProject = null;
+
+            return;
+
+        }
+
+        project.step += 1;
+
+        if (project.step >= RESEARCH_STEPS.length) {
+
+            project.step = RESEARCH_STEPS.length;
+
+            project.status = "done";
+
+            clearInterval(runTimer);
+
+            runTimer = null;
+
+            runProject = null;
+
+            saveProjects();
+
+            if (activeProjectId === project.id) {
+
+                panelOpen = true;
+
+            }
+
+            renderAll();
+
+            refreshPage();
+
+            notifyResearchDone();
+
+            return;
+
+        }
+
+        saveProjects();
+
+        renderAll();
+
+    }, STEP_MS);
+
+}
+
+function createProjectFrom(question) {
+
+    const project = makeProject(question, shortTitle(question), new Date().toISOString(), false, false);
+
+    project.files = takePending();
+
+    project.options = currentOptions();
+
+    currentView = "chat";
+
+    ARDA_PROJECTS.unshift(project);
+
+    activeProjectId = project.id;
+
+    panelOpen = false;
+
+    startRun(project);
+
+}
+
+function sendMessage(text) {
+
+    const project = getActive();
+
+    if (!project) {
+
+        createProjectFrom(text);
+
+        return;
+
+    }
+
+    project.followups.push({ from: "user", text: text, time: new Date().toISOString(), files: takePending() });
+
+    saveProjects();
+
+    renderConversation();
+
+    setTimeout(function () {
+
+        if (ARDA_PROJECTS.indexOf(project) === -1) {
+
+            return;
+
+        }
+
+        project.followups.push({ from: "arda", text: ardaT("chat.reply"), time: new Date().toISOString() });
+
+        saveProjects();
+
+        if (activeProjectId === project.id) {
+
+            renderConversation();
+
+        }
+
+    }, 700);
+
+}
+
+
+/* ---------------- opening / new / rename / delete ---------------- */
+
+function openProject(id) {
+
+    currentView = "chat";
+
+    activeProjectId = id;
+
+    const project = getActive();
+
+    panelOpen = !!project && project.status === "done";
+
+    editingDetails = false;
+
+    renderAll();
+
+}
+
+function newResearch() {
+
+    currentView = "chat";
+
+    activeProjectId = null;
+
+    panelOpen = false;
+
+    renderAll();
+
+    const input = document.querySelector(".chat-input");
+
+    if (input) {
+
+        input.value = "";
+
+        input.focus();
+
+    }
+
+}
+
+function renameProject(id) {
+
+    const project = ARDA_PROJECTS.find(function (p) { return p.id === id; });
+
+    if (!project) {
+
+        return;
+
+    }
+
+    const name = prompt("Rename research", project.title);
+
+    if (name === null || !name.trim()) {
+
+        return;
+
+    }
+
+    project.title = name.trim().slice(0, 80);
+
+    saveProjects();
+
+    renderSidebar();
+
+    refreshPage();
+
+}
+
+function deleteProject(id) {
+
+    const project = ARDA_PROJECTS.find(function (p) { return p.id === id; });
+
+    if (!project || !confirm("Delete “" + project.title + "”?")) {
+
+        return;
+
+    }
+
+    if (runProject === project) {
+
+        stopRun();
+
+    }
+
+    ARDA_PROJECTS = ARDA_PROJECTS.filter(function (p) { return p.id !== id; });
+
+    if (activeProjectId === id) {
+
+        activeProjectId = null;
+
+        panelOpen = false;
+
+    }
+
+    saveProjects();
+
+    renderAll();
+
+    refreshPage();
+
+    showToast(ardaT("proj.deleted"));
+
+}
+
+function clearAllProjects() {
+
+    if (!confirm("Delete all research and chats saved in this browser?")) {
+
+        return;
+
+    }
+
+    stopRun();
+
+    ARDA_PROJECTS = [];
+
+    activeProjectId = null;
+
+    panelOpen = false;
+
+    saveProjects();
+
+    renderAll();
+
+    refreshPage();
+
+    showToast(ardaT("toast.cleared"));
+
+}
+
+
+/* ---------------- rendering ---------------- */
+
+function renderAll() {
+
+    renderSidebar();
+
+    renderConversation();
+
+    renderPanel();
+
+    if (typeof renderView === "function") {
+
+        renderView(false);
+
+    }
+
+    if (typeof applyProfile === "function") {
+
+        applyProfile();
+
+    }
+
+}
+
+function renderSidebar() {
+
+    const list = document.getElementById("recentList");
+
+    if (!list) {
+
+        return;
+
+    }
+
+    if (!ARDA_PROJECTS.length) {
+
+        list.innerHTML = '<p class="recent-empty">' + escapeHTML(ardaT("proj.empty")) + "</p>";
+
+        return;
+
+    }
+
+    list.innerHTML = ARDA_PROJECTS.map(function (p) {
+
+        const selected = p.id === activeProjectId;
+
+        return `
+            <div class="recent-item ${selected ? "selected" : ""}" data-id="${attrText(p.id)}">
+                <div class="recent-icon">${selected ? "◯" : "▱"}</div>
+                <div class="recent-info">
+                    <strong>${escapeHTML(p.title)}${p.status === "running" ? '<span class="status-dot running"></span>' : ""}</strong>
+                    <small>${escapeHTML(formatDate(p.createdAt))}</small>
+                </div>
+                <button type="button" class="recent-more" aria-label="Options">⋯</button>
+            </div>`;
+
+    }).join("");
+
+}
+
+function messageHTML(from, text, iso, files, options) {
+
+    if (from === "user") {
+
+        return `
+            <div class="message user-message">
+                <div class="message-avatar user-message-avatar" data-profile-initial>D</div>
+                <div class="message-body">
+                    <div class="message-meta"><strong>${escapeHTML(ardaT("msg.you"))}</strong><span>${timeOf(iso)}</span></div>
+                    <p>${escapeHTML(text)}</p>
+                    ${chipsHTML(files, options)}
+                </div>
+            </div>`;
+
+    }
+
+    return `
+        <div class="message arda-message">
+            <div class="message-avatar arda-message-avatar">A</div>
+            <div class="message-body">
+                <div class="message-meta"><strong>ARDA</strong><span>${timeOf(iso)}</span></div>
+                <p>${escapeHTML(text)}</p>
+            </div>
+        </div>`;
+
+}
+
+function buildConversation(p) {
+
+    let html = messageHTML("user", p.question, p.createdAt, p.files, p.options);
+
+    html += messageHTML(
+        "arda",
+        "I'll investigate this systematically. Here's my research plan and real-time progress:",
+        p.createdAt
+    );
+
+
+    // tracker
+    html += '<div class="research-process">' +
+        RESEARCH_STEPS.map(function (s, i) {
+
+            const state =
+                i < p.step ? "completed" :
+                (i === p.step && p.status === "running" ? "current" : "");
+
+            return `<div class="process-step ${state}">
+                        <div class="step-circle">${state === "completed" ? "✓" : i + 1}</div>
+                        <span>${s.label}</span>
+                    </div>`;
+
+        }).join('<div class="process-line"></div>') +
+        "</div>";
+
+
+    // finished steps
+    RESEARCH_STEPS.forEach(function (s, i) {
+
+        if (i >= p.step) {
+
+            return;
+
+        }
+
+        if (i === 4) {
+
+            html += `
+                <section class="hypothesis-card">
+                    <div class="card-header">
+                        <div class="card-header-left">
+                            <div class="card-icon hypothesis-icon">💡</div>
+                            <div>
+                                <h3>Step 5: Hypothesis Generated</h3>
+                                <p>Based on the analyzed evidence, a testable hypothesis was formulated.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="generated-hypothesis">
+                        <h4>▣ Generated Hypothesis</h4>
+                        <p>${escapeHTML(p.result.hypothesis)}</p>
+                    </div>
+                </section>`;
+
+            return;
+
+        }
+
+        html += `
+            <section class="research-step-card completed">
+                <div class="research-step-icon search-icon">${s.icon}</div>
+                <div class="research-step-content">
+                    <h3>${i + 1}. ${escapeHTML(s.title)}</h3>
+                    <p>${escapeHTML(s.text)}</p>
+                </div>
+                <div class="step-status">✓ Completed</div>
+            </section>`;
+
+    });
+
+
+    if (p.status === "running" && p.step < RESEARCH_STEPS.length) {
+
+        html += `<div class="run-status"><span class="run-dot"></span>
+                 Working on step ${p.step + 1} of ${RESEARCH_STEPS.length}:
+                 <strong>${escapeHTML(RESEARCH_STEPS[p.step].title)}</strong>…</div>`;
+
+    }
+
+    if (p.status === "done") {
+
+        html += messageHTML(
+            "arda",
+            "Research complete. The results panel on the right has the details, papers, evidence, experiments and report.",
+            p.createdAt
+        );
+
+    }
+
+    (p.followups || []).forEach(function (m) {
+
+        html += messageHTML(m.from, m.text, m.time, m.files);
+
+    });
+
+    return html;
+
+}
+
+function renderConversation() {
+
+    const area = document.getElementById("conversation");
+
+    const root = document.getElementById("researchArea");
+
+    if (!area || !root) {
+
+        return;
+
+    }
+
+    const p = getActive();
+
+    root.classList.toggle("is-start", !p);
+
+    if (!p) {
+
+        area.innerHTML = "";
+
+        return;
+
+    }
+
+    area.innerHTML = buildConversation(p);
+
+    area.scrollTop = area.scrollHeight;
+
+}
+
+
+/* ---------------- right panel ---------------- */
+
+function setPanel(open) {
+
+    panelOpen = open;
+
+    renderPanel();
+
+}
+
+function renderPanel() {
+
+    const app = document.querySelector(".app");
+
+    const p = getActive();
+
+    if (!app) {
+
+        return;
+
+    }
+
+    const open = !!p && panelOpen && currentView === "chat";
+
+    app.classList.toggle("panel-closed", !open);
+
+    if (open) {
+
+        fillPanel(p);
+
+    }
+
+}
+
+function fillPanel(p) {
+
+    renderDetails(p);
+
+    const completed = Math.min(p.step, RESEARCH_STEPS.length);
+
+    const percent = Math.round(completed / RESEARCH_STEPS.length * 100);
+
+    document.getElementById("progressPercent").textContent = percent + "%";
+
+    document.getElementById("progressFill").style.width = percent + "%";
+
+    document.getElementById("progressList").innerHTML = RESEARCH_STEPS.map(function (s, i) {
+
+        const done = i < p.step;
+
+        const current = !done && i === p.step && p.status === "running";
+
+        return `<div class="progress-item ${done ? "completed" : current ? "current" : ""}">
+                    <span class="progress-symbol">${done ? "✓" : current ? "•" : "○"}</span>
+                    <span>${escapeHTML(s.title)}</span>
+                    <small>${done ? "Completed" : current ? "Generating..." : "Pending"}</small>
+                </div>`;
+
+    }).join("");
+
+
+    const number = document.getElementById("resultNumber");
+
+    const caption = document.getElementById("resultCaption");
+
+    if (p.step >= 7) {
+
+        const best = p.result.experiments.slice().sort(function (a, b) {
+
+            return parseFloat(b.recall10) - parseFloat(a.recall10);
+
+        })[0];
+
+        number.textContent = best.recall10;
+
+        caption.textContent = "Best Recall@10 · " + best.model;
+
+    }
+    else {
+
+        number.textContent = "—";
+
+        caption.textContent = "Experiment pending";
+
+    }
+
+    renderTab();
+
+}
+
+function renderDetails(p) {
+
+    const body = document.getElementById("detailsBody");
+
+    const button = document.getElementById("detailsEdit");
+
+    const fields = [
+        ["Topic", "topic"],
+        ["Domain", "domain"],
+        ["Objective", "objective"],
+        ["Constraints", "constraints"]
+    ];
+
+    let html = fields.map(function (f) {
+
+        const value = p.details[f[1]];
+
+        return editingDetails
+            ? `<div class="detail-row"><span>${f[0]}</span>
+               <input class="settings-input full" data-detail="${f[1]}" value="${attrText(value)}"></div>`
+            : `<div class="detail-row"><span>${f[0]}</span><strong>${escapeHTML(value)}</strong></div>`;
+
+    }).join("");
+
+    const fileNames = (p.files || []).map(function (f) { return f.name; }).join(", ") || "None";
+
+    const opts = p.options || {};
+
+    const mode = [opts.deep ? "Deep Research" : "", opts.web ? "Web Search" : ""]
+        .filter(Boolean).join(" · ") || "Standard";
+
+    html += `<div class="detail-row"><span>Files</span><strong>${escapeHTML(fileNames)}</strong></div>
+             <div class="detail-row"><span>Mode</span><strong>${escapeHTML(mode)}</strong></div>`;
+
+    html += `<div class="detail-row"><span>Status</span>
+             <span class="running-badge">${p.status === "done" ? "Completed" : "Running"}</span></div>`;
+
+    body.innerHTML = html;
+
+    button.textContent = editingDetails ? "✓ Save" : "✎ Edit";
+
+}
+
+function toggleEditDetails() {
+
+    const p = getActive();
+
+    if (!p) {
+
+        return;
+
+    }
+
+    if (editingDetails) {
+
+        document.querySelectorAll("[data-detail]").forEach(function (input) {
+
+            const value = input.value.trim();
+
+            if (value) {
+
+                p.details[input.dataset.detail] = value;
+
+            }
+
+        });
+
+        saveProjects();
+
+        showToast(ardaT("toast.saved"));
+
+    }
+
+    editingDetails = !editingDetails;
+
+    renderDetails(p);
+
+}
+
+
+/* ---------------- right panel tabs ---------------- */
+
+function pendingTab(title) {
+
+    return `<div class="empty-tab"><h3>${title}</h3>
+            <p>This will appear when its research step finishes.</p></div>`;
+
+}
+
+function renderTab() {
+
+    const p = getActive();
+
+    const box = document.getElementById("tabContent");
+
+    if (!p || !box) {
+
+        return;
+
+    }
+
+    document.querySelectorAll(".tab").forEach(function (tab) {
+
+        tab.classList.toggle("active", tab.dataset.tab === currentTab);
+
+    });
+
+    const r = p.result;
+
+    if (currentTab === "papers") {
+
+        box.innerHTML = p.step < 1 ? pendingTab("Papers") : `
+            <div class="tab-heading"><h3>Research Papers</h3><p>Papers identified for this research.</p></div>
+            ${r.papers.map(function (paper) {
+                return `<div class="paper-item">
+                    <div class="paper-icon">▤</div>
+                    <div class="paper-info">
+                        <strong>${escapeHTML(paper.title)}</strong>
+                        <small>${escapeHTML(paper.description)}</small>
+                    </div>
+                    <button type="button" class="small-action" data-paper="${attrText(paper.title)}">View</button>
+                </div>`;
+            }).join("")}`;
+
+    }
+    else if (currentTab === "evidence") {
+
+        box.innerHTML = p.step < 2 ? pendingTab("Evidence") : `
+            <div class="tab-heading"><h3>Retrieved Evidence</h3><p>Evidence retrieved from the research literature.</p></div>
+            ${r.evidence.map(function (item, i) {
+                return `<div class="evidence-item">
+                    <div class="evidence-number">${i + 1}</div>
+                    <div><strong>${escapeHTML(item.title)}</strong><p>${escapeHTML(item.text)}</p></div>
+                </div>`;
+            }).join("")}`;
+
+    }
+    else if (currentTab === "experiments") {
+
+        const best = r.experiments.reduce(function (a, b) {
+
+            return parseFloat(b.recall10) > parseFloat(a.recall10) ? b : a;
+
+        });
+
+        box.innerHTML = p.step < 6 ? pendingTab("Experiments") : `
+            <div class="tab-heading"><h3>Experiment Results</h3><p>Demonstration results for the compared approaches.</p></div>
+            <div class="experiment-table-wrapper">
+            <table class="experiment-table">
+                <thead><tr><th>Model</th><th>R@5</th><th>R@10</th><th>MRR</th><th>P@5</th></tr></thead>
+                <tbody>${r.experiments.map(function (e) {
+                    return `<tr class="${e === best ? "best" : ""}">
+                        <td>${escapeHTML(e.model)}</td><td>${e.recall5}</td><td>${e.recall10}</td>
+                        <td>${e.mrr}</td><td>${e.precision5}</td></tr>`;
+                }).join("")}</tbody>
+            </table></div>`;
+
+    }
+    else {
+
+        box.innerHTML = p.step < 8 ? pendingTab("Report") : `
+            <div class="tab-heading">
+                <h3>${escapeHTML(r.report.title)}</h3>
+                <p>${escapeHTML(r.report.summary)}</p>
+                <p>Citation style: ${escapeHTML(ARDA_SETTINGS.citation)}</p>
+            </div>
+            ${[["1. Research Problem", r.report.problem], ["2. Literature Review", r.report.literature],
+               ["3. Research Gap", r.report.gap], ["4. Experiment", r.report.experiment],
+               ["5. Conclusion", r.report.conclusion]].map(function (s) {
+                return `<div class="report-section"><h4>${s[0]}</h4><p>${escapeHTML(s[1])}</p></div>`;
+            }).join("")}
+            <button type="button" class="generate-report-btn" id="generateReport">Generate Report (.md)</button>
+            <button type="button" class="generate-report-btn secondary" id="printReport">Save as PDF</button>`;
+
+    }
+
+}
+
+function downloadReport(p) {
+
+    const r = p.result;
+
+    const rows = r.experiments.map(function (e) {
+
+        return "| " + [e.model, e.recall5, e.recall10, e.mrr, e.precision5].join(" | ") + " |";
+
+    }).join("\n");
+
+    const text =
+        "# " + p.title + "\n\n" +
+        "_" + r.report.summary + "_\n\n" +
+        "Citation style: " + ARDA_SETTINGS.citation + "\n\n" +
+        "## 1. Research Problem\n" + r.report.problem + "\n\n" +
+        "## 2. Literature Review\n" + r.report.literature + "\n\n" +
+        "## 3. Research Gap\n" + r.report.gap + "\n\n" +
+        "## 4. Hypothesis\n" + r.hypothesis + "\n\n" +
+        "## 5. Experiment\n" + r.report.experiment + "\n\n" +
+        "### Results\n" +
+        "| Model | Recall@5 | Recall@10 | MRR | Precision@5 |\n|---|---|---|---|---|\n" + rows + "\n\n" +
+        "## 6. Conclusion\n" + r.report.conclusion + "\n";
+
+    const blob = new Blob([text], { type: "text/markdown" });
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+
+    link.download = "arda-report-" + p.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + ".md";
+
+    document.body.appendChild(link);
+
+    link.click();
+
+    link.remove();
+
+    URL.revokeObjectURL(url);
+
+}
+
+
+function printReport(p) {
+
+    const r = p.result;
+
+    const win = window.open("", "_blank");
+
+    if (!win) {
+
+        showToast("Allow pop-ups to save as PDF");
+
+        return;
+
+    }
+
+    const rows = r.experiments.map(function (e) {
+
+        return "<tr><td>" + escapeHTML(e.model) + "</td><td>" + e.recall5 + "</td><td>" + e.recall10 +
+               "</td><td>" + e.mrr + "</td><td>" + e.precision5 + "</td></tr>";
+
+    }).join("");
+
+    const sections = [
+        ["1. Research Problem", r.report.problem],
+        ["2. Literature Review", r.report.literature],
+        ["3. Research Gap", r.report.gap],
+        ["4. Hypothesis", r.hypothesis],
+        ["5. Experiment", r.report.experiment]
+    ].map(function (s) {
+
+        return "<h2>" + s[0] + "</h2><p>" + escapeHTML(s[1]) + "</p>";
+
+    }).join("");
+
+    win.document.write(
+        "<!doctype html><html><head><meta charset='utf-8'><title>" + escapeHTML(p.title) + "</title>" +
+        "<style>body{font-family:'Segoe UI',Arial,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#111;line-height:1.6}" +
+        "h1{font-size:26px;margin-bottom:4px}h2{font-size:17px;margin-top:26px}.sub{color:#555}" +
+        "table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #ccc;padding:6px 10px;text-align:left}</style></head><body>" +
+        "<h1>" + escapeHTML(p.title) + "</h1><p class='sub'>" + escapeHTML(r.report.summary) +
+        " Citation style: " + escapeHTML(ARDA_SETTINGS.citation) + ".</p>" + sections +
+        "<h2>Results</h2><table><thead><tr><th>Model</th><th>Recall@5</th><th>Recall@10</th><th>MRR</th><th>Precision@5</th></tr></thead><tbody>" +
+        rows + "</tbody></table><h2>6. Conclusion</h2><p>" + escapeHTML(r.report.conclusion) + "</p></body></html>"
+    );
+
+    win.document.close();
+
+    win.focus();
+
+    setTimeout(function () { win.print(); }, 300);
+
+}
+
+
+/* ---------------- project menu (⋯) ---------------- */
+
+function openProjectMenu(button, id) {
+
+    const menu = document.getElementById("projectMenu");
+
+    if (!menu) {
+
+        return;
+
+    }
+
+    menuProjectId = id;
+
+    menu.hidden = false;
+
+    const rect = button.getBoundingClientRect();
+
+    menu.style.top = (rect.bottom + 4) + "px";
+
+    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 170)) + "px";
+
+}
+
+function closeProjectMenu() {
+
+    const menu = document.getElementById("projectMenu");
+
+    if (menu) {
+
+        menu.hidden = true;
+
+    }
+
+    menuProjectId = null;
+
+}
+
+
+/* ---------------- start-up ---------------- */
+
+function initializeResearch() {
+
+    loadProjects();
+
+    activeProjectId = null;
+
+    panelOpen = false;
+
+
+    // chat box
+    const textarea = document.querySelector(".chat-input");
+
+    const sendButton = document.querySelector(".send-btn");
+
+    function submit() {
+
+        const text = textarea.value.trim();
+
+        if (!text) {
+
+            showToast(ardaT("chat.empty"));
+
+            return;
+
+        }
+
+        textarea.value = "";
+
+        sendMessage(text);
+
+    }
+
+    if (textarea && sendButton) {
+
+        sendButton.addEventListener("click", submit);
+
+        textarea.addEventListener("keydown", function (event) {
+
+            if (event.key !== "Enter") {
+
+                return;
+
+            }
+
+            const send = ARDA_SETTINGS.enterToSend
+                ? !event.shiftKey
+                : (event.ctrlKey || event.metaKey);
+
+            if (send) {
+
+                event.preventDefault();
+
+                submit();
+
+            }
+
+        });
+
+    }
+
+
+    // new research
+    const newButton = document.querySelector(".new-research-btn");
+
+    if (newButton) {
+
+        newButton.addEventListener("click", newResearch);
+
+    }
+
+
+    // recent list
+    const list = document.getElementById("recentList");
+
+    if (list) {
+
+        list.addEventListener("click", function (event) {
+
+            const item = event.target.closest(".recent-item");
+
+            if (!item) {
+
+                return;
+
+            }
+
+            if (event.target.closest(".recent-more")) {
+
+                event.stopPropagation();
+
+                openProjectMenu(event.target.closest(".recent-more"), item.dataset.id);
+
+                return;
+
+            }
+
+            openProject(item.dataset.id);
+
+        });
+
+    }
+
+    const menu = document.getElementById("projectMenu");
+
+    if (menu) {
+
+        menu.addEventListener("click", function (event) {
+
+            const action = event.target.dataset.action;
+
+            const id = menuProjectId;
+
+            closeProjectMenu();
+
+            if (action === "rename") { renameProject(id); }
+
+            if (action === "delete") { deleteProject(id); }
+
+        });
+
+    }
+
+    document.addEventListener("click", function (event) {
+
+        if (!event.target.closest("#projectMenu") && !event.target.closest(".recent-more")) {
+
+            closeProjectMenu();
+
+        }
+
+    });
+
+    document.addEventListener("keydown", function (event) {
+
+        if (event.key === "Escape") {
+
+            closeProjectMenu();
+
+        }
+
+    });
+
+
+    // right panel
+    document.querySelectorAll(".tab").forEach(function (tab) {
+
+        tab.addEventListener("click", function () {
+
+            currentTab = tab.dataset.tab;
+
+            renderTab();
+
+        });
+
+    });
+
+    const editButton = document.getElementById("detailsEdit");
+
+    if (editButton) {
+
+        editButton.addEventListener("click", toggleEditDetails);
+
+    }
+
+    const toggle = document.getElementById("panelToggle");
+
+    if (toggle) {
+
+        toggle.addEventListener("click", function () {
+
+            if (!getActive()) {
+
+                showToast("Start a research first");
+
+                return;
+
+            }
+
+            setPanel(!panelOpen);
+
+        });
+
+    }
+
+    const viewResults = document.getElementById("viewResults");
+
+    if (viewResults) {
+
+        viewResults.addEventListener("click", function () {
+
+            const p = getActive();
+
+            if (!p) {
+
+                return;
+
+            }
+
+            if (p.step < 6) {
+
+                showToast("Experiment results are not ready yet");
+
+                return;
+
+            }
+
+            currentTab = "experiments";
+
+            renderTab();
+
+            const tabs = document.querySelector(".research-tabs");
+
+            if (tabs && tabs.scrollIntoView) {
+
+                tabs.scrollIntoView({ behavior: "smooth", block: "start" });
+
+            }
+
+        });
+
+    }
+
+    const content = document.getElementById("tabContent");
+
+    if (content) {
+
+        content.addEventListener("click", function (event) {
+
+            const paper = event.target.closest("[data-paper]");
+
+            if (paper) {
+
+                alert("Paper selected:\n\n" + paper.dataset.paper + "\n\nPDF viewing will be connected later.");
+
+            }
+
+            if (event.target.closest("#printReport")) {
+
+                const current = getActive();
+
+                if (current) {
+
+                    printReport(current);
+
+                }
+
+            }
+
+            if (event.target.closest("#generateReport")) {
+
+                const p = getActive();
+
+                if (p) {
+
+                    downloadReport(p);
+
+                    showToast(ardaT("toast.exported"));
+
+                }
+
+            }
+
+        });
+
+    }
+
+    renderAll();
+
+}
