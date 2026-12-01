@@ -311,6 +311,376 @@ function stopRun() {
 
 }
 
+function paperTargetUrl(paper) {
+
+    if (!paper) { return ""; }
+
+    if (paper.url) { return paper.url; }
+
+    if (paper.doi) {
+
+        const cleanDoi = String(paper.doi)
+            .replace(/^https?:\/\/doi\.org\//i, "")
+            .replace(/^doi:/i, "")
+            .trim();
+
+        if (cleanDoi) {
+
+            return "https://doi.org/" + cleanDoi;
+
+        }
+
+    }
+
+    return "";
+
+}
+
+function reconstructOpenAlexAbstract(invertedIndex) {
+
+    if (!invertedIndex || typeof invertedIndex !== "object") { return ""; }
+
+    const words = [];
+
+    Object.keys(invertedIndex).forEach(function (word) {
+
+        const positions = invertedIndex[word];
+
+        if (Array.isArray(positions)) {
+
+            positions.forEach(function (pos) {
+
+                if (typeof pos === "number") { words[pos] = word; }
+
+            });
+
+        }
+
+    });
+
+    return words.filter(Boolean).join(" ").trim();
+
+}
+
+function formatPaperDescription(paper) {
+
+    const parts = [];
+
+    if (paper.source) { parts.push(String(paper.source).toUpperCase()); }
+
+    if (paper.publication_year) { parts.push(String(paper.publication_year)); }
+
+    if (paper.venue) { parts.push(paper.venue); }
+
+    if (Array.isArray(paper.keywords) && paper.keywords.length) {
+
+        parts.push(paper.keywords.slice(0, 2).join(" · "));
+
+    }
+
+    return parts.join(" · ") || paper.description || "Research Paper";
+
+}
+
+async function fetchOpenAlexPapers(query, limit) {
+
+    const url = "https://api.openalex.org/works?search=" +
+        encodeURIComponent(query) +
+        "&per-page=" + (limit || 6) +
+        "&select=id,doi,title,authorships,abstract_inverted_index,publication_year,primary_location,concepts,open_access";
+
+    const resp = await fetch(url);
+
+    if (!resp.ok) { throw new Error("OpenAlex HTTP " + resp.status); }
+
+    const data = await resp.json();
+
+    return (data.results || []).map(function (item) {
+
+        const oaUrl = item.open_access && item.open_access.oa_url ? item.open_access.oa_url : "";
+        const landingUrl = item.primary_location && item.primary_location.landing_page_url ? item.primary_location.landing_page_url : "";
+        const doi = item.doi || "";
+        const venue = item.primary_location && item.primary_location.source ? (item.primary_location.source.display_name || "") : "";
+        const keywords = (item.concepts || []).slice(0, 3).map(function (c) { return c.display_name; }).filter(Boolean);
+        const abstractText = reconstructOpenAlexAbstract(item.abstract_inverted_index);
+
+        return {
+            title: item.title || "Untitled Paper",
+            description: "",
+            abstract: abstractText,
+            publication_year: item.publication_year || null,
+            venue: venue,
+            url: oaUrl || landingUrl || doi || item.id || "",
+            doi: doi,
+            source: "openalex",
+            keywords: keywords
+        };
+
+    }).map(function (p) {
+
+        p.description = formatPaperDescription(p);
+        return p;
+
+    });
+
+}
+
+async function fetchArxivPapers(query, limit) {
+
+    const terms = query.match(/[a-zA-Z0-9\-]+/g) || [query];
+    const searchQuery = terms.slice(0, 8).map(function (t) { return "all:" + t; }).join(" AND ");
+    const url = "https://export.arxiv.org/api/query?search_query=" +
+        encodeURIComponent(searchQuery) +
+        "&start=0&max_results=" + (limit || 5) +
+        "&sortBy=relevance&sortOrder=descending";
+
+    const resp = await fetch(url);
+
+    if (!resp.ok) { throw new Error("arXiv HTTP " + resp.status); }
+
+    const xmlText = await resp.text();
+    const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+    const entries = Array.from(doc.getElementsByTagName("entry"));
+
+    return entries.map(function (entry) {
+
+        const titleEl = entry.getElementsByTagName("title")[0];
+        const summaryEl = entry.getElementsByTagName("summary")[0];
+        const idEl = entry.getElementsByTagName("id")[0];
+        const pubEl = entry.getElementsByTagName("published")[0];
+        const links = Array.from(entry.getElementsByTagName("link"));
+        const pdfLink = links.find(function (l) { return l.getAttribute("title") === "pdf"; });
+        const rawUrl = idEl ? idEl.textContent.trim() : "";
+        const pdfUrl = pdfLink ? pdfLink.getAttribute("href") : "";
+        const pubText = pubEl ? pubEl.textContent.trim() : "";
+        const year = pubText.length >= 4 ? parseInt(pubText.slice(0, 4), 10) : null;
+        const cats = Array.from(entry.getElementsByTagName("category"))
+            .map(function (c) { return c.getAttribute("term"); })
+            .filter(Boolean)
+            .slice(0, 2);
+
+        const paper = {
+            title: titleEl ? titleEl.textContent.replace(/\s+/g, " ").trim() : "Untitled Preprint",
+            description: "",
+            abstract: summaryEl ? summaryEl.textContent.replace(/\s+/g, " ").trim() : "",
+            publication_year: isNaN(year) ? null : year,
+            venue: "arXiv",
+            url: pdfUrl || rawUrl,
+            doi: "",
+            source: "arxiv",
+            keywords: cats
+        };
+
+        paper.description = formatPaperDescription(paper);
+        return paper;
+
+    });
+
+}
+
+async function fetchDirectLiterature(query) {
+
+    const results = await Promise.allSettled([
+        fetchOpenAlexPapers(query, 6),
+        fetchArxivPapers(query, 5)
+    ]);
+
+    const papers = [];
+    const seen = new Set();
+
+    results.forEach(function (res) {
+
+        if (res.status !== "fulfilled" || !Array.isArray(res.value)) { return; }
+
+        res.value.forEach(function (p) {
+
+            const key = (p.title || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+            if (!key || seen.has(key)) { return; }
+
+            seen.add(key);
+            papers.push(p);
+
+        });
+
+    });
+
+    return papers;
+
+}
+
+function applyBackendStateToResult(project, state) {
+
+    const rawPapers = Array.isArray(state.literature_papers) ? state.literature_papers : [];
+
+    if (rawPapers.length) {
+
+        project.result.papers = rawPapers.map(function (p) {
+
+            const mapped = {
+                title: p.title || "Untitled Paper",
+                description: "",
+                abstract: p.abstract || "",
+                publication_year: p.publication_year || null,
+                venue: p.venue || "",
+                url: paperTargetUrl(p),
+                doi: p.doi || "",
+                source: p.source || "",
+                keywords: Array.isArray(p.keywords) ? p.keywords : []
+            };
+
+            mapped.description = formatPaperDescription(mapped);
+            return mapped;
+
+        });
+
+    }
+
+    const rawEvidence = Array.isArray(state.retrieved_evidence) ? state.retrieved_evidence : [];
+
+    if (rawEvidence.length) {
+
+        project.result.evidence = rawEvidence.map(function (ev, idx) {
+
+            return {
+                title: ev.paper_title || ("Evidence " + String(idx + 1).padStart(2, "0")),
+                text: ev.text || ""
+            };
+
+        });
+
+    } else if (rawPapers.length) {
+
+        project.result.evidence = rawPapers
+            .filter(function (p) { return !!p.abstract; })
+            .slice(0, 4)
+            .map(function (p, idx) {
+
+                return {
+                    title: p.title || ("Evidence " + String(idx + 1).padStart(2, "0")),
+                    text: p.abstract
+                };
+
+            });
+
+    }
+
+    if (state.selected_hypothesis && state.selected_hypothesis.statement) {
+
+        project.result.hypothesis = state.selected_hypothesis.statement;
+
+    }
+
+    if (state.research_landscape) {
+
+        project.result.report.literature = state.research_landscape;
+
+    }
+
+    if (state.selected_gap && state.selected_gap.description) {
+
+        project.result.report.gap = state.selected_gap.description;
+
+    }
+
+    if (state.evaluation && state.evaluation.conclusion) {
+
+        project.result.report.conclusion = state.evaluation.conclusion;
+
+    }
+
+    if (state.final_report) {
+
+        project.result.report.summary = state.final_report.slice(0, 600);
+
+    }
+
+}
+
+function applyDirectPapersToResult(project, papers) {
+
+    if (!papers.length) { return; }
+
+    project.result.papers = papers;
+
+    const withAbstracts = papers.filter(function (p) { return !!p.abstract; }).slice(0, 4);
+
+    if (withAbstracts.length) {
+
+        project.result.evidence = withAbstracts.map(function (p) {
+
+            return {
+                title: p.title,
+                text: p.abstract
+            };
+
+        });
+
+    }
+
+    project.result.report.literature =
+        "Retrieved " + papers.length + " live papers for “" + project.question +
+        "” from OpenAlex and arXiv.";
+
+}
+
+async function runResearchPipeline(project) {
+
+    const query = (project.details && project.details.topic) ? project.question || project.details.topic : project.title;
+    const constraintsList = (project.details && project.details.constraints)
+        ? String(project.details.constraints).split(",").map(function (s) { return s.trim(); }).filter(Boolean)
+        : [];
+
+    try {
+
+        const startResp = await fetch(ARDA_API_BASE + "/research", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                query: query,
+                domain: (project.details && project.details.domain) || "",
+                objective: (project.details && project.details.objective) || query,
+                constraints: constraintsList
+            })
+        });
+
+        if (startResp.ok) {
+
+            const startData = await startResp.json();
+
+            if (startData && startData.run_id) {
+
+                const stateResp = await fetch(ARDA_API_BASE + "/research/" + encodeURIComponent(startData.run_id));
+
+                if (stateResp.ok) {
+
+                    const state = await stateResp.json();
+                    applyBackendStateToResult(project, state);
+                    saveProjects();
+                    return;
+
+                }
+
+            }
+
+        }
+
+    } catch (_backendErr) {
+        // Backend is not reachable; fall back to direct OpenAlex + arXiv fetch.
+    }
+
+    try {
+
+        const directPapers = await fetchDirectLiterature(query);
+        applyDirectPapersToResult(project, directPapers);
+        saveProjects();
+
+    } catch (_directErr) {
+        // Keep default fallback if offline.
+    }
+
+}
+
 function startRun(project) {
 
     stopRun();
@@ -325,6 +695,13 @@ function startRun(project) {
 
     renderAll();
 
+    let pipelineDone = false;
+
+    runResearchPipeline(project).finally(function () {
+
+        pipelineDone = true;
+
+    });
 
     runTimer = setInterval(function () {
 
@@ -340,41 +717,44 @@ function startRun(project) {
 
         }
 
-        project.step += 1;
+        if (project.step < RESEARCH_STEPS.length - 1) {
 
-        if (project.step >= RESEARCH_STEPS.length) {
-
-            project.step = RESEARCH_STEPS.length;
-
-            project.status = "done";
-
-            clearInterval(runTimer);
-
-            runTimer = null;
-
-            runProject = null;
-
+            project.step += 1;
             saveProjects();
-
-            if (activeProjectId === project.id) {
-
-                panelOpen = true;
-
-            }
-
             renderAll();
+            return;
 
-            refreshPage();
+        }
 
-            notifyResearchDone();
+        if (!pipelineDone) {
 
             return;
 
         }
 
+        project.step = RESEARCH_STEPS.length;
+
+        project.status = "done";
+
+        clearInterval(runTimer);
+
+        runTimer = null;
+
+        runProject = null;
+
         saveProjects();
 
+        if (activeProjectId === project.id) {
+
+            panelOpen = true;
+
+        }
+
         renderAll();
+
+        refreshPage();
+
+        notifyResearchDone();
 
     }, STEP_MS);
 
@@ -994,14 +1374,15 @@ function renderTab() {
 
         box.innerHTML = p.step < 1 ? pendingTab("Papers") : `
             <div class="tab-heading"><h3>Research Papers</h3><p>Papers identified for this research.</p></div>
-            ${r.papers.map(function (paper) {
+            ${r.papers.map(function (paper, idx) {
+                const targetUrl = paperTargetUrl(paper);
                 return `<div class="paper-item">
                     <div class="paper-icon">▤</div>
                     <div class="paper-info">
                         <strong>${escapeHTML(paper.title)}</strong>
                         <small>${escapeHTML(paper.description)}</small>
                     </div>
-                    <button type="button" class="small-action" data-paper="${attrText(paper.title)}">View</button>
+                    <button type="button" class="small-action" data-paper="${attrText(paper.title)}" data-paper-url="${attrText(targetUrl)}" data-paper-index="${idx}">View</button>
                 </div>`;
             }).join("")}`;
 
@@ -1429,7 +1810,24 @@ function initializeResearch() {
 
             if (paper) {
 
-                alert("Paper selected:\n\n" + paper.dataset.paper + "\n\nPDF viewing will be connected later.");
+                const url = paper.dataset.paperUrl;
+
+                if (url) {
+
+                    window.open(url, "_blank", "noopener,noreferrer");
+
+                } else {
+
+                    const active = getActive();
+                    const idx = parseInt(paper.dataset.paperIndex, 10);
+                    const pObj = (active && active.result && Array.isArray(active.result.papers) && !isNaN(idx))
+                        ? active.result.papers[idx]
+                        : null;
+                    const details = (pObj && pObj.abstract) ? pObj.abstract : "No external URL or PDF link is available for this item.";
+
+                    alert(paper.dataset.paper + "\n\n" + details);
+
+                }
 
             }
 
