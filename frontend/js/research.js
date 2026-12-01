@@ -10,7 +10,8 @@
 
 const PROJECTS_KEY = "arda-projects";
 const PROJECTS_SEEDED_KEY = "arda-projects-seeded";
-const STEP_MS = 1300;
+const STEP_MS = 450;
+const DEEP_STEP_MS = 1500;
 
 const ARDA_API_BASE =
     window.ARDA_API_BASE ||
@@ -72,7 +73,7 @@ function currentOptions() {
     const web = document.getElementById("webSearchBtn");
 
     return {
-        deep: toggle ? toggle.checked : true,
+        deep: toggle ? toggle.checked : false,
         web: web ? web.classList.contains("active") : false
     };
 
@@ -197,7 +198,7 @@ function makeProject(question, title, createdAt, done, isMain) {
         },
         followups: [],
         files: [],
-        options: { deep: true, web: false },
+        options: { deep: false, web: false },
         result: makeResult(title, isMain)
     };
 
@@ -478,12 +479,22 @@ async function fetchArxivPapers(query, limit) {
 
 }
 
-async function fetchDirectLiterature(query) {
+async function fetchDirectLiterature(query, isDeep) {
 
-    const results = await Promise.allSettled([
-        fetchOpenAlexPapers(query, 6),
-        fetchArxivPapers(query, 5)
-    ]);
+    const queries = isDeep
+        ? [query, query + " systematic review", query + " methods benchmark"]
+        : [query];
+
+    const oaLimit = isDeep ? 6 : 5;
+    const axLimit = isDeep ? 5 : 4;
+
+    const tasks = [];
+    queries.forEach(function (q) {
+        tasks.push(fetchOpenAlexPapers(q, oaLimit));
+        tasks.push(fetchArxivPapers(q, axLimit));
+    });
+
+    const results = await Promise.allSettled(tasks);
 
     const papers = [];
     const seen = new Set();
@@ -505,7 +516,7 @@ async function fetchDirectLiterature(query) {
 
     });
 
-    return papers;
+    return papers.slice(0, isDeep ? 15 : 8);
 
 }
 
@@ -597,13 +608,14 @@ function applyBackendStateToResult(project, state) {
 
 }
 
-function applyDirectPapersToResult(project, papers) {
+function applyDirectPapersToResult(project, papers, isDeep) {
 
     if (!papers.length) { return; }
 
     project.result.papers = papers;
 
-    const withAbstracts = papers.filter(function (p) { return !!p.abstract; }).slice(0, 4);
+    const evidenceLimit = isDeep ? 8 : 4;
+    const withAbstracts = papers.filter(function (p) { return !!p.abstract; }).slice(0, evidenceLimit);
 
     if (withAbstracts.length) {
 
@@ -618,14 +630,29 @@ function applyDirectPapersToResult(project, papers) {
 
     }
 
+    const modeLabel = isDeep ? "Deep Research (multi-angle)" : "Quick Search";
     project.result.report.literature =
-        "Retrieved " + papers.length + " live papers for “" + project.question +
+        modeLabel + ": retrieved " + papers.length + " live papers for “" + project.question +
         "” from OpenAlex and arXiv.";
+
+    if (isDeep && withAbstracts.length) {
+
+        const years = papers.map(function (p) { return p.publication_year; }).filter(Boolean);
+        const yearSpan = years.length ? (Math.min.apply(null, years) + "–" + Math.max.apply(null, years)) : "recent years";
+
+        project.result.report.gap =
+            "Across " + papers.length + " analyzed papers (" + yearSpan + "), comparative benchmarks under standardized evaluation protocols remain limited for “" + project.title + "”.";
+
+        project.result.hypothesis =
+            "A systematic, multi-paper synthesis of “" + project.title + "” combining recent methods (" + yearSpan + ") will outperform single-baseline approaches under controlled evaluation.";
+
+    }
 
 }
 
 async function runResearchPipeline(project) {
 
+    const isDeep = !!(project.options && project.options.deep);
     const query = (project.details && project.details.topic) ? project.question || project.details.topic : project.title;
     const constraintsList = (project.details && project.details.constraints)
         ? String(project.details.constraints).split(",").map(function (s) { return s.trim(); }).filter(Boolean)
@@ -671,8 +698,8 @@ async function runResearchPipeline(project) {
 
     try {
 
-        const directPapers = await fetchDirectLiterature(query);
-        applyDirectPapersToResult(project, directPapers);
+        const directPapers = await fetchDirectLiterature(query, isDeep);
+        applyDirectPapersToResult(project, directPapers, isDeep);
         saveProjects();
 
     } catch (_directErr) {
@@ -694,6 +721,9 @@ function startRun(project) {
     saveProjects();
 
     renderAll();
+
+    const isDeep = !!(project.options && project.options.deep);
+    const intervalMs = isDeep ? DEEP_STEP_MS : STEP_MS;
 
     let pipelineDone = false;
 
@@ -756,7 +786,7 @@ function startRun(project) {
 
         notifyResearchDone();
 
-    }, STEP_MS);
+    }, intervalMs);
 
 }
 
@@ -1067,64 +1097,38 @@ function buildConversation(p) {
         "</div>";
 
 
-    // finished steps
-    RESEARCH_STEPS.forEach(function (s, i) {
-
-        if (i >= p.step) {
-
-            return;
-
-        }
-
-        if (i === 4) {
-
-            html += `
-                <section class="hypothesis-card">
-                    <div class="card-header">
-                        <div class="card-header-left">
-                            <div class="card-icon hypothesis-icon">💡</div>
-                            <div>
-                                <h3>Step 5: Hypothesis Generated</h3>
-                                <p>Based on the analyzed evidence, a testable hypothesis was formulated.</p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="generated-hypothesis">
-                        <h4>▣ Generated Hypothesis</h4>
-                        <p>${escapeHTML(p.result.hypothesis)}</p>
-                    </div>
-                </section>`;
-
-            return;
-
-        }
+    // finished summary (minimalistic view)
+    if (p.step >= 5 && p.options && p.options.deep && p.result && p.result.hypothesis) {
 
         html += `
-            <section class="research-step-card completed">
-                <div class="research-step-icon search-icon">${s.icon}</div>
-                <div class="research-step-content">
-                    <h3>${i + 1}. ${escapeHTML(s.title)}</h3>
-                    <p>${escapeHTML(s.text)}</p>
+            <section class="hypothesis-card">
+                <div class="generated-hypothesis">
+                    <h4>Generated Hypothesis</h4>
+                    <p>${escapeHTML(p.result.hypothesis)}</p>
                 </div>
-                <div class="step-status">✓ Completed</div>
             </section>`;
 
-    });
-
+    }
 
     if (p.status === "running" && p.step < RESEARCH_STEPS.length) {
 
+        const modeTag = (p.options && p.options.deep) ? "Deep Research · " : "";
         html += `<div class="run-status"><span class="run-dot"></span>
-                 Working on step ${p.step + 1} of ${RESEARCH_STEPS.length}:
+                 ${modeTag}Step ${p.step + 1} of ${RESEARCH_STEPS.length}:
                  <strong>${escapeHTML(RESEARCH_STEPS[p.step].title)}</strong>…</div>`;
 
     }
 
     if (p.status === "done") {
 
+        const paperCount = (p.result && Array.isArray(p.result.papers)) ? p.result.papers.length : 0;
+        const summaryText = (p.result && p.result.report && p.result.report.literature)
+            ? p.result.report.literature
+            : ("Found " + paperCount + " papers. Open the right panel to inspect papers, evidence, and the full report.");
+
         html += messageHTML(
             "arda",
-            "Research complete. The results panel on the right has the details, papers, evidence, experiments and report.",
+            summaryText + " (" + paperCount + " papers ready in the Papers tab.)",
             p.createdAt
         );
 

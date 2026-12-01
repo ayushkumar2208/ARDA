@@ -49,27 +49,27 @@
 /* LIGHT */
 body.light-mode {
     --bg: #ffffff;
-    --sidebar-bg: #f7f7f8;
+    --sidebar-bg: #f9fafb;
     --panel: #ffffff;
-    --panel-light: #f4f4f5;
-    --panel-hover: #ebebec;
+    --panel-light: #f3f4f6;
+    --panel-hover: #eceef1;
 
-    --border: #e3e3e3;
-    --border-light: #d0d0d0;
+    --border: #e5e7eb;
+    --border-light: #e2e4e9;
 
-    --text: #0d0d0d;
-    --text-secondary: #4a4a4a;
-    --text-muted: #6e6e6e;
+    --text: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
 
     /* Main action color: black in light mode */
-    --accent: #0d0d0d;
-    --accent-hover: #2b2b2b;
+    --accent: #111827;
+    --accent-hover: #1f2937;
     --accent-text: #ffffff;
 
     --success: #16a34a;
 
-    --shadow: 0 10px 30px rgba(0, 0, 0, 0.10);
-    --scroll-thumb: #cfcfcf;
+    --shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    --scroll-thumb: #d1d5db;
 }
 
 
@@ -641,11 +641,14 @@ textarea {
     flex: 1;
 
     min-height: 0;
+    width: 100%;
+    max-width: 820px;
+    margin: 0 auto;
 
     overflow-y: auto;
     overflow-x: hidden;
 
-    padding: 26px 28px 180px;
+    padding: 24px 24px 28px;
 }
 
 
@@ -1029,19 +1032,19 @@ textarea {
 ========================================================= */
 
 .chat-container {
-    position: absolute;
+    position: relative;
+    flex-shrink: 0;
 
-    left: 28px;
-    right: 28px;
-    bottom: 18px;
+    width: min(772px, calc(100% - 48px));
+    margin: 8px auto 18px;
 
     z-index: 20;
 
-    padding: 12px 14px;
+    padding: 10px 14px;
 
     border: 1px solid var(--border-light);
 
-    border-radius: 18px;
+    border-radius: 16px;
 
     background: var(--panel);
 
@@ -2382,10 +2385,12 @@ body.modal-open {
 }
 
 .research-area.is-start .chat-container {
+    position: absolute;
     top: 50%;
     left: 50%;
     right: auto;
     bottom: auto;
+    margin: 0;
 
     width: min(780px, calc(100% - 56px));
 
