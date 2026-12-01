@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import xml.etree.ElementTree as ET
 from typing import Any
 
 import requests
@@ -28,6 +29,10 @@ SEMANTIC_SCHOLAR_URL = (
 )
 
 CROSSREF_URL = "https://api.crossref.org/works"
+
+OPENALEX_URL = "https://api.openalex.org/works"
+
+ARXIV_URL = "https://export.arxiv.org/api/query"
 
 DEFAULT_TIMEOUT = 20
 
@@ -180,14 +185,14 @@ def _calculate_text_relevance(
 # ============================================================
 
 
-def _get(
+def _request_with_retries(
     url: str,
     *,
     params: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
-) -> dict[str, Any]:
+) -> requests.Response:
     """
-    Perform a GET request with retries.
+    Perform a GET request with retries and return the raw Response.
     """
     last_error: Exception | None = None
 
@@ -202,7 +207,7 @@ def _get(
 
             response.raise_for_status()
 
-            return response.json()
+            return response
 
         except requests.RequestException as exc:
             last_error = exc
@@ -220,16 +225,6 @@ def _get(
                     RETRY_DELAY * attempt
                 )
 
-        except ValueError as exc:
-            last_error = exc
-
-            logger.error(
-                "Invalid JSON response from literature API: %s",
-                exc,
-            )
-
-            break
-
     if last_error is not None:
         raise RuntimeError(
             f"Literature API request failed: {last_error}"
@@ -238,6 +233,51 @@ def _get(
     raise RuntimeError(
         "Literature API request failed unexpectedly."
     )
+
+
+def _get(
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """
+    Perform a GET request with retries and parse JSON.
+    """
+    response = _request_with_retries(
+        url,
+        params=params,
+        headers=headers,
+    )
+
+    try:
+        return response.json()
+    except ValueError as exc:
+        logger.error(
+            "Invalid JSON response from literature API: %s",
+            exc,
+        )
+        raise RuntimeError(
+            f"Literature API returned invalid JSON: {exc}"
+        ) from exc
+
+
+def _get_text(
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> str:
+    """
+    Perform a GET request with retries and return response text.
+    """
+    response = _request_with_retries(
+        url,
+        params=params,
+        headers=headers,
+    )
+
+    return response.text
 
 
 # ============================================================
@@ -727,6 +767,399 @@ def search_crossref(
 
 
 # ============================================================
+# OPENALEX
+# ============================================================
+
+
+def _reconstruct_openalex_abstract(
+    inverted_index: Any,
+) -> str:
+    """
+    Reconstruct plain abstract text from OpenAlex's
+    abstract_inverted_index mapping.
+    """
+    if not isinstance(inverted_index, dict) or not inverted_index:
+        return ""
+
+    positions: dict[int, str] = {}
+
+    for word, indices in inverted_index.items():
+        if not isinstance(indices, list):
+            continue
+
+        for idx in indices:
+            if isinstance(idx, int):
+                positions[idx] = str(word)
+
+    if not positions:
+        return ""
+
+    return _normalize_text(
+        " ".join(positions[i] for i in sorted(positions))
+    )
+
+
+def _parse_openalex_authors(
+    authorships: Any,
+) -> list[str]:
+    """
+    Convert OpenAlex authorship objects into author names.
+    """
+    if not isinstance(authorships, list):
+        return []
+
+    result: list[str] = []
+
+    for authorship in authorships:
+        if not isinstance(authorship, dict):
+            continue
+
+        author = authorship.get("author")
+
+        if not isinstance(author, dict):
+            continue
+
+        name = _normalize_text(author.get("display_name"))
+
+        if name:
+            result.append(name)
+
+    return result
+
+
+def search_openalex(
+    query: str,
+    *,
+    limit: int | None = None,
+) -> list[LiteraturePaper]:
+    """
+    Search OpenAlex for scholarly works.
+    """
+    query = _normalize_text(query)
+
+    if not query:
+        return []
+
+    limit = min(
+        limit or MAX_LITERATURE_RESULTS,
+        100,
+    )
+
+    params: dict[str, Any] = {
+        "search": query,
+        "per-page": limit,
+        "select": (
+            "id,doi,title,authorships,"
+            "abstract_inverted_index,publication_year,"
+            "primary_location,cited_by_count,"
+            "concepts,open_access"
+        ),
+    }
+
+    if CROSSREF_MAILTO:
+        params["mailto"] = CROSSREF_MAILTO
+
+    try:
+        payload = _get(
+            OPENALEX_URL,
+            params=params,
+        )
+    except Exception as exc:
+        logger.error(
+            "OpenAlex search failed: %s",
+            exc,
+        )
+        return []
+
+    results = payload.get("results", [])
+
+    if not isinstance(results, list):
+        return []
+
+    papers: list[LiteraturePaper] = []
+
+    for index, item in enumerate(results):
+        if not isinstance(item, dict):
+            continue
+
+        title = _normalize_text(item.get("title"))
+
+        if not title:
+            continue
+
+        abstract = _reconstruct_openalex_abstract(
+            item.get("abstract_inverted_index")
+        )
+
+        authors = _parse_openalex_authors(
+            item.get("authorships")
+        )
+
+        doi = _normalize_doi(
+            _normalize_text(item.get("doi"))
+        )
+
+        raw_id = _normalize_text(item.get("id"))
+        short_id = raw_id.rsplit("/", 1)[-1] if raw_id else ""
+        paper_id = (
+            f"openalex:{short_id}"
+            if short_id
+            else f"openalex:{_normalize_title(title)}"
+        )
+
+        open_access = item.get("open_access") or {}
+        primary_location = item.get("primary_location") or {}
+
+        url = ""
+        if isinstance(open_access, dict):
+            url = _normalize_text(open_access.get("oa_url"))
+
+        if not url and isinstance(primary_location, dict):
+            url = _normalize_text(
+                primary_location.get("landing_page_url")
+            )
+
+        if not url:
+            url = raw_id or (f"https://doi.org/{doi}" if doi else "")
+
+        venue = ""
+        if isinstance(primary_location, dict):
+            source_obj = primary_location.get("source")
+            if isinstance(source_obj, dict):
+                venue = _normalize_text(
+                    source_obj.get("display_name")
+                )
+
+        year = item.get("publication_year")
+        try:
+            publication_year = (
+                int(year) if year is not None else None
+            )
+        except (TypeError, ValueError):
+            publication_year = None
+
+        cited_by_count = item.get("cited_by_count")
+        try:
+            citation_count = (
+                int(cited_by_count)
+                if cited_by_count is not None
+                else None
+            )
+        except (TypeError, ValueError):
+            citation_count = None
+
+        concepts = item.get("concepts", [])
+        keywords: list[str] = []
+        if isinstance(concepts, list):
+            for concept in concepts[:5]:
+                if isinstance(concept, dict):
+                    name = _normalize_text(
+                        concept.get("display_name")
+                    )
+                    if name:
+                        keywords.append(name)
+
+        relevance_score = round(
+            max(
+                0.0,
+                min(
+                    1.0 - (index / max(len(results), 1)),
+                    1.0,
+                ),
+            ),
+            4,
+        )
+
+        papers.append(
+            LiteraturePaper(
+                paper_id=paper_id,
+                title=title,
+                authors=authors,
+                abstract=abstract,
+                publication_year=publication_year,
+                venue=venue,
+                url=url,
+                doi=doi,
+                source="openalex",
+                relevance_score=relevance_score,
+                citation_count=citation_count,
+                keywords=keywords,
+            )
+        )
+
+    return papers
+
+
+# ============================================================
+# ARXIV
+# ============================================================
+
+
+_ARXIV_ATOM_NS = "{http://www.w3.org/2005/Atom}"
+_ARXIV_EXT_NS = "{http://arxiv.org/schemas/atom}"
+
+
+def _build_arxiv_search_query(query: str) -> str:
+    """
+    Format a free-text query for the arXiv API so multi-word
+    queries require matching terms across fields.
+    """
+    terms = re.findall(r"[a-zA-Z0-9\-]+", query)
+
+    if not terms:
+        return f"all:{query}"
+
+    return " AND ".join(f"all:{term}" for term in terms[:8])
+
+
+def search_arxiv(
+    query: str,
+    *,
+    limit: int | None = None,
+) -> list[LiteraturePaper]:
+    """
+    Search arXiv for preprints and academic papers.
+    """
+    query = _normalize_text(query)
+
+    if not query:
+        return []
+
+    limit = min(
+        limit or MAX_LITERATURE_RESULTS,
+        100,
+    )
+
+    params: dict[str, Any] = {
+        "search_query": _build_arxiv_search_query(query),
+        "start": 0,
+        "max_results": limit,
+        "sortBy": "relevance",
+        "sortOrder": "descending",
+    }
+
+    try:
+        xml_text = _get_text(
+            ARXIV_URL,
+            params=params,
+            headers={"Accept": "application/atom+xml"},
+        )
+        root = ET.fromstring(xml_text)
+    except Exception as exc:
+        logger.error(
+            "arXiv search failed: %s",
+            exc,
+        )
+        return []
+
+    entries = root.findall(f"{_ARXIV_ATOM_NS}entry")
+
+    if not entries:
+        return []
+
+    papers: list[LiteraturePaper] = []
+
+    for index, entry in enumerate(entries):
+        title_el = entry.find(f"{_ARXIV_ATOM_NS}title")
+        title = _normalize_text(
+            title_el.text if title_el is not None else ""
+        )
+
+        if not title:
+            continue
+
+        summary_el = entry.find(f"{_ARXIV_ATOM_NS}summary")
+        abstract = _normalize_text(
+            summary_el.text if summary_el is not None else ""
+        )
+
+        authors: list[str] = []
+        for author_el in entry.findall(f"{_ARXIV_ATOM_NS}author"):
+            name_el = author_el.find(f"{_ARXIV_ATOM_NS}name")
+            name = _normalize_text(
+                name_el.text if name_el is not None else ""
+            )
+            if name:
+                authors.append(name)
+
+        id_el = entry.find(f"{_ARXIV_ATOM_NS}id")
+        raw_url = _normalize_text(
+            id_el.text if id_el is not None else ""
+        )
+
+        arxiv_id = (
+            raw_url.split("/abs/")[-1]
+            if "/abs/" in raw_url
+            else raw_url.rsplit("/", 1)[-1]
+        )
+
+        paper_id = (
+            f"arxiv:{arxiv_id}"
+            if arxiv_id
+            else f"arxiv:{_normalize_title(title)}"
+        )
+
+        published_el = entry.find(f"{_ARXIV_ATOM_NS}published")
+        published_text = _normalize_text(
+            published_el.text if published_el is not None else ""
+        )
+        publication_year: int | None = None
+        if len(published_text) >= 4:
+            try:
+                publication_year = int(published_text[:4])
+            except ValueError:
+                publication_year = None
+
+        doi_el = entry.find(f"{_ARXIV_EXT_NS}doi")
+        doi = _normalize_doi(
+            _normalize_text(
+                doi_el.text if doi_el is not None else ""
+            )
+        )
+
+        journal_el = entry.find(f"{_ARXIV_EXT_NS}journal_ref")
+        venue = _normalize_text(
+            journal_el.text if journal_el is not None else ""
+        ) or "arXiv"
+
+        keywords = [
+            _normalize_text(cat.attrib.get("term"))
+            for cat in entry.findall(f"{_ARXIV_ATOM_NS}category")
+            if _normalize_text(cat.attrib.get("term"))
+        ]
+
+        relevance_score = round(
+            max(
+                0.0,
+                min(
+                    1.0 - (index / max(len(entries), 1)),
+                    1.0,
+                ),
+            ),
+            4,
+        )
+
+        papers.append(
+            LiteraturePaper(
+                paper_id=paper_id,
+                title=title,
+                authors=authors,
+                abstract=abstract,
+                publication_year=publication_year,
+                venue=venue,
+                url=raw_url,
+                doi=doi,
+                source="arxiv",
+                relevance_score=relevance_score,
+                citation_count=None,
+                keywords=keywords,
+            )
+        )
+
+    return papers
+
+
+# ============================================================
 # DEDUPLICATION
 # ============================================================
 
@@ -1023,13 +1456,16 @@ def search_literature(
 
     Supported modes:
 
+        openalex
+        arxiv
         semantic_scholar
         crossref
         hybrid
 
-    Hybrid mode searches multiple academic sources,
-    merges metadata, removes duplicates, ranks results,
-    and returns the requested number of papers.
+    Hybrid mode searches multiple academic sources (OpenAlex,
+    arXiv, Semantic Scholar, and Crossref), merges metadata,
+    removes duplicates, ranks results, and returns the
+    requested number of papers.
     """
     query = _normalize_text(query)
 
@@ -1048,60 +1484,51 @@ def search_literature(
         or LITERATURE_SEARCH_MODE
     ).strip().lower()
 
-    if search_mode not in {
+    valid_modes = {
+        "openalex",
+        "arxiv",
         "semantic_scholar",
         "crossref",
         "hybrid",
-    }:
+    }
+
+    if search_mode not in valid_modes:
         raise ValueError(
             "Unsupported literature search mode: "
             f"{search_mode}. "
             "Expected one of: "
-            "semantic_scholar, crossref, hybrid."
+            "openalex, arxiv, semantic_scholar, crossref, hybrid."
         )
 
     papers: list[LiteraturePaper] = []
 
-    # --------------------------------------------------------
-    # SEMANTIC SCHOLAR
-    # --------------------------------------------------------
-
-    if search_mode in {
-        "semantic_scholar",
-        "hybrid",
-    }:
-        semantic_limit = requested_limit
-
-        semantic_results = (
-            search_semantic_scholar(
-                query,
-                limit=semantic_limit,
+    providers = (
+        [
+            ("openalex", search_openalex),
+            ("arxiv", search_arxiv),
+            ("semantic_scholar", search_semantic_scholar),
+            ("crossref", search_crossref),
+        ]
+        if search_mode == "hybrid"
+        else [
+            (
+                search_mode,
+                {
+                    "openalex": search_openalex,
+                    "arxiv": search_arxiv,
+                    "semantic_scholar": search_semantic_scholar,
+                    "crossref": search_crossref,
+                }[search_mode],
             )
-        )
+        ]
+    )
 
+    for _provider_name, provider_fn in providers:
         papers.extend(
-            semantic_results
-        )
-
-    # --------------------------------------------------------
-    # CROSSREF
-    # --------------------------------------------------------
-
-    if search_mode in {
-        "crossref",
-        "hybrid",
-    }:
-        crossref_limit = requested_limit
-
-        crossref_results = (
-            search_crossref(
+            provider_fn(
                 query,
-                limit=crossref_limit,
+                limit=requested_limit,
             )
-        )
-
-        papers.extend(
-            crossref_results
         )
 
     if not papers:
