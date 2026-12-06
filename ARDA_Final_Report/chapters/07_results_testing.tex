@@ -1,0 +1,92 @@
+\chapter{Results and Testing}
+\label{ch:results}
+
+\section{Testing Strategy}
+ARDA was verified through incremental component checks, live API smoke tests, static JavaScript syntax and demo-leakage audits, and end-to-end research runs stored in \texttt{reports/}. Consistent with our anti-hallucination policy, only directly observed outputs and artifact sizes are reported below; no synthetic benchmark metrics are claimed.
+
+\section{Component, Syntax, and Leakage Verification}
+Table~\ref{tab:func_tests} summarizes the verified functional checks executed against the final codebase.
+
+\begin{table}[H]
+\centering
+\caption{Verified Functional and Smoke Test Outcomes}
+\label{tab:func_tests}
+\begin{tabularx}{\textwidth}{@{}p{3.4cm}p{4.0cm}p{4.5cm}p{1.8cm}@{}}
+\toprule
+\textbf{Test} & \textbf{Expected Behaviour} & \textbf{Observed Behaviour} & \textbf{Status} \\
+\midrule
+Frontend JS Check & Zero syntax errors in \texttt{research.js} and \texttt{app.js} & \texttt{node --check} exited with code 0 & Pass \\
+Demo Leakage Audit & Zero occurrences of fake embedding/demo strings & \texttt{Select-String} returned 0 matches across repo & Pass \\
+Semantic Scholar 429 Fast-Fail & Immediate abort on HTTP 429 without 3 retries & Completed in $1.51\text{ s}$ after attempt 1/3 & Pass \\
+OpenAlex \& arXiv Smoke Test & Live paper retrieval for \textit{Tumor} & Returned 2 OpenAlex + 2 arXiv papers & Pass \\
+Gemini Connectivity & Valid JSON response from \texttt{gemini-flash-latest} & Returned \texttt{\{'status': 'ok'\}} (HTTP 200) & Pass \\
+A4 PDF Smoke Test & Valid ReportLab PDF on disk & Generated \texttt{smoke\_test\_report.pdf} (4,510~B) & Pass \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Academic Provider Behaviour}
+Table~\ref{tab:provider_behaviour} records the observed behaviour of each integrated scholarly provider during testing.
+
+\begin{table}[H]
+\centering
+\caption{Observed Behaviour of Academic Literature Providers}
+\label{tab:provider_behaviour}
+\begin{tabularx}{\textwidth}{@{}p{2.8cm}p{3.8cm}p{2.8cm}X@{}}
+\toprule
+\textbf{Provider} & \textbf{Purpose} & \textbf{Auth} & \textbf{Observed Failure / Rate-Limit Handling} \\
+\midrule
+OpenAlex & Broad scholarly works, inverted-index abstracts, OA URLs & None required & Reliable across all test queries \\
+arXiv & Preprints, full abstracts, direct PDF URLs & None required & Reliable for CS, physics, and quantitative biology \\
+Crossref & Authoritative DOI \& publisher metadata & Optional \texttt{mailto} & Reliable; JATS abstracts normalized \\
+Semantic Scholar & Abstracts \& citation counts & Optional API key & Returns HTTP 429 unauthenticated; fast-fail skips retries cleanly \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Quick Search vs.\ Deep Research Comparison}
+Table~\ref{tab:quick_vs_deep} contrasts the two operational modes verified in the final system.
+
+\begin{table}[H]
+\centering
+\caption{Comparison of Quick Search and Deep Research Modes}
+\label{tab:quick_vs_deep}
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}p{4.8cm}X@{}}
+\toprule
+\textbf{Dimension} & \textbf{Quick Search (Default)} & \textbf{Deep Research (Toggle ON)} \\
+\midrule
+Query Strategy & Single primary query & 8--12 dynamic academic + 2--3 regional queries \\
+Retrieval Scope & Up to 12 ranked papers & Multi-query funnel (up to 30--32 selected papers) \\
+Evidence Extraction & Lightweight abstract normalization & Batched Gemini structured extraction \\
+Landscape Analysis & Basic corpus overview & Existing, Global, India-specific, \& India vs Global \\
+Gaps \& Candidates & Heuristic limitation gaps only & 3--5 evidence-backed gaps + ranked candidates \\
+Validation & Skipped & Conditional AST experiment or proposed methodology \\
+Report \& PDF & Compact summary & Multi-section academic Markdown + A4 ReportLab PDF \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Case Study 1: Biomedical Domain (\textit{Tumor} — Deep Research)}
+\textit{Tumor} was used as a broad biomedical test case to verify domain adaptation (ARDA is a generalized framework, not a tumor-specific tool; outputs carry an explicit medical research-use disclaimer and must not be interpreted as clinical advice). In the verified Deep Research run \texttt{arda\_20261206\_094638\_3dd4ffdd} (regional focus: India):
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Retrieval Funnel:} 88 candidate works were discovered across providers, deduplicated to 32 unique works, and all 32 were indexed into the central citation registry.
+    \item \textbf{Generated Report & PDF:} Produced a comprehensive 50,148-byte Markdown report (\texttt{arda\_report\_arda\_20261206\_094638\_3dd4ffdd.md}) and a 69,201-byte A4 PDF (\texttt{arda\_20261206\_094638\_3dd4ffdd\_report.pdf}) containing Abstract, Executive Summary, Introduction, Methodology, Existing & Global Landscapes, India-Specific Research, Research Gap Analysis, Candidate Directions, Candidate Ranking, Selected Question & Hypothesis, Validation Status, Limitations, Conclusion, programmatic References, and Appendix.
+    \item \textbf{Validation Handling:} No synthetic embedding metrics were emitted; validation was handled via proposed validation status.
+\end{itemize}
+
+\section{Case Study 2: Cross-Domain Verification}
+Additional verified runs stored in \texttt{reports/} demonstrate domain generality across non-oncology topics:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{EV Batteries (\texttt{arda\_20261206\_095944\_c5e7dfa3}):} Retrieved 12 real papers (from Crossref and arXiv, including second-life EV battery reviews and DLinear SOH prediction preprints), producing a 66,265-byte Markdown report and 66,991-byte PDF.
+    \item \textbf{Chronic Kidney Disease (\texttt{arda\_20261206\_095809\_6c9ba2b7}):} Produced a 41,868-byte Markdown report and 47,562-byte PDF.
+    \item \textbf{Solar Energy (\texttt{test\_solar\_quick}):} Retrieved 12 real papers in Quick Search mode, producing a 47,875-byte Markdown report and 52,213-byte PDF.
+\end{itemize}
+Note: A full live Deep Research run for \textit{Retrieval Augmented Generation} was queued after the final \texttt{gemini-flash-latest} update, but only the connectivity smoke test was executed afterward to conserve API quota prior to final submission; thus, full RAG-domain Deep Research benchmarking remains part of post-submission evaluation.
+
+\section{Frontend and PDF Visual Artifacts}
+Figures~\ref{fig:fe_start}--\ref{fig:pdf_preview} provide designated visual slots for the minimalistic frontend interface and generated PDF output.
+
+\ardafigure{figures/frontend/start_screen.png}{ARDA minimalistic start screen with Deep Research toggle OFF by default.}{fig:fe_start}
+\ardafigure{figures/frontend/deep_research_progress.png}{Live Deep Research execution progress streamed from backend \texttt{/status}.}{fig:fe_progress}
+\ardafigure{figures/frontend/papers_tab.png}{Papers tab displaying retrieved scholarly works with clickable View links.}{fig:fe_papers}
+\ardafigure{figures/results/tumor_pdf_preview.png}{Preview of the generated A4 academic PDF report for the \textit{Tumor} Deep Research run.}{fig:pdf_preview}

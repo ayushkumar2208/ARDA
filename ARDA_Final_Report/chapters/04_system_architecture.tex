@@ -1,0 +1,210 @@
+\chapter{System Design and Architecture}
+\label{ch:architecture}
+
+\section{Architectural Overview}
+ARDA follows a layered, state-centric architecture that separates user interaction, REST API orchestration, graph-based agent execution, external knowledge retrieval, persistent storage, and academic document rendering. Rather than embedding prompt logic inside the frontend or relying on a single monolithic LLM call, ARDA routes every research request through a FastAPI backend~\cite{ramirez2018fastapi} into a LangGraph state machine~\cite{langgraph2024} backed by a typed \texttt{ResearchState} dictionary.
+
+\section{High-Level System Architecture}
+Figure~\ref{fig:system_arch} illustrates the end-to-end layered architecture of ARDA, showing how user queries flow from the web frontend through FastAPI and LangGraph to specialized agents, external academic APIs, Gemini reasoning, ChromaDB, SQLite persistence, and ReportLab PDF generation.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=6mm and 8mm,
+    box/.style={draw, rounded corners=3pt, fill=gray!8, minimum width=4.6cm, minimum height=7.5mm, align=center, font=\small},
+    ext/.style={draw, rounded corners=3pt, fill=blue!6, minimum width=3.4cm, minimum height=7mm, align=center, font=\footnotesize},
+    arr/.style={->, >=Stealth, thick}
+]
+\node[box] (user) {Researcher / Evaluator};
+\node[box, below=of user] (fe) {Minimalistic Web Frontend (HTML/CSS/JS)};
+\node[box, below=of fe] (api) {FastAPI REST Layer (\texttt{main.py})};
+\node[box, below=of api] (lg) {LangGraph Orchestrator (\texttt{graph.py}) \& \texttt{ResearchState}};
+\node[box, below=of lg] (agents) {7 Specialized Agents (Research $\rightarrow$ Report)};
+
+\node[ext, below left=9mm and -6mm of agents] (apis) {Academic APIs\\OpenAlex, arXiv,\\Semantic Scholar, Crossref};
+\node[ext, below=9mm of agents] (gemini) {Google Gemini API\\(\texttt{gemini-flash-latest})};
+\node[ext, below right=9mm and -6mm of agents] (rag) {RAG \& Storage\\ChromaDB + SQLite};
+
+\node[box, below=24mm of agents] (rep) {Academic Report Builder \& ReportLab A4 PDF};
+
+\draw[arr] (user) -- (fe);
+\draw[arr] (fe) -- (api);
+\draw[arr] (api) -- (lg);
+\draw[arr] (lg) -- (agents);
+\draw[arr] (agents) -- (apis);
+\draw[arr] (agents) -- (gemini);
+\draw[arr] (agents) -- (rag);
+\draw[arr] (agents.east) -- ++(1.4,0) |- (rep.east);
+\draw[arr] (rep.west) -- ++(-1.4,0) |- (api.west);
+\end{tikzpicture}
+\caption{High-level layered system architecture of ARDA.}
+\label{fig:system_arch}
+\end{figure}
+
+\section{Request-to-Response Flow}
+When a user submits a topic in the frontend:
+\begin{enumerate}[leftmargin=2em]
+    \item The frontend issues \texttt{POST /api/research} with \texttt{query}, \texttt{domain}, \texttt{objective}, \texttt{constraints}, \texttt{mode} (\texttt{"quick"} or \texttt{"deep"}), \texttt{regional\_focus} (default \texttt{"India"}), and \texttt{run\_async=true}.
+    \item FastAPI initializes a \texttt{ResearchState} with a unique \texttt{run\_id}, persists the initial record to SQLite, and launches \texttt{run\_research()} in a background worker thread.
+    \item Live progress hooks update the in-memory run store whenever an agent emits an event via \texttt{append\_progress\_event()}.
+    \item The frontend polls \texttt{GET /api/research/\{run\_id\}/status} every 1.4~s to display elapsed time, query count, discovered/unique/selected paper counts, gap count, and the active stage.
+    \item Upon completion, the backend persists the final state to SQLite, and the frontend fetches \texttt{GET /api/research/\{run\_id\}} and links the A4 PDF via \texttt{GET /api/research/\{run\_id\}/pdf}.
+\end{enumerate}
+
+\section{Agent Architecture}
+ARDA decomposes the research lifecycle across seven specialized agents inside \texttt{backend/app/agents/}:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Research Agent (\texttt{research\_agent.py}):} Classifies the inquiry, plans targeted queries, executes multi-provider retrieval, runs regional fallback searches, and constructs the central citation registry.
+    \item \textbf{Analysis Agent (\texttt{analysis\_agent.py}):} Normalizes abstracts into evidence items, runs batched Gemini structured evidence extraction, and synthesizes the existing, global, and India-specific landscapes plus India-versus-global comparisons.
+    \item \textbf{Gap Agent (\texttt{gap\_agent.py}):} Derives evidence-backed research gaps, generates 3--5 candidate research directions, and computes transparent heuristic ARDA priority scores.
+    \item \textbf{Hypothesis Agent (\texttt{hypothesis\_agent.py}):} Retrieves optional RAG context from ChromaDB and formulates domain-appropriate research questions and testable hypotheses.
+    \item \textbf{Experiment Agent (\texttt{experiment\_agent.py}):} Evaluates computational feasibility; executes guarded Python scripts via \texttt{code\_executor.py} when a real dataset and non-synthetic protocol exist, or records a proposed validation methodology otherwise.
+    \item \textbf{Evaluation Agent (\texttt{evaluation\_agent.py}):} Compares baseline and proposed metrics (when executed) or summarizes evidence-grounded validation status, and sets \texttt{refinement\_required} if bounded refinement is warranted.
+    \item \textbf{Report Agent (\texttt{report\_agent.py}):} Compiles the Markdown report (using \texttt{academic\_report\_builder.py} in Deep Research mode) and invokes \texttt{pdf\_generator.py} to produce the A4 PDF.
+\end{itemize}
+
+Figure~\ref{fig:langgraph_workflow} depicts the LangGraph state-machine topology connecting these seven agents, including the conditional refinement edge from Evaluation back to Hypothesis.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=6mm and 7mm,
+    agent/.style={draw, rounded corners=3pt, fill=gray!10, minimum width=2.7cm, minimum height=8mm, align=center, font=\footnotesize\bfseries},
+    term/.style={draw, circle, fill=black!85, text=white, minimum size=6.5mm, font=\scriptsize\bfseries},
+    arr/.style={->, >=Stealth, thick}
+]
+\node[term] (start) {S};
+\node[agent, right=of start] (res) {Research\\Agent};
+\node[agent, right=of res] (ana) {Analysis\\Agent};
+\node[agent, right=of ana] (gap) {Gap\\Agent};
+\node[agent, below=9mm of gap] (hyp) {Hypothesis\\Agent};
+\node[agent, left=of hyp] (exp) {Experiment\\Agent};
+\node[agent, left=of exp] (eval) {Evaluation\\Agent};
+\node[agent, below=9mm of eval] (rep) {Report\\Agent};
+\node[term, right=of rep] (end) {E};
+
+\draw[arr] (start) -- (res);
+\draw[arr] (res) -- (ana);
+\draw[arr] (ana) -- (gap);
+\draw[arr] (gap) -- (hyp);
+\draw[arr] (hyp) -- (exp);
+\draw[arr] (exp) -- (eval);
+\draw[arr] (eval) -- node[right, font=\scriptsize] {done / limit} (rep);
+\draw[arr] (rep) -- (end);
+\draw[arr] (eval.north) |- node[above, near end, font=\scriptsize] {refine ($k < k_{\max}$)} ($(hyp.north)+(0,3.5mm)$) -- (hyp.north);
+\end{tikzpicture}
+\caption{ARDA LangGraph workflow and bounded refinement loop (\texttt{S}: Start, \texttt{E}: End).}
+\label{fig:langgraph_workflow}
+\end{figure}
+
+\section{Shared Research State}
+All agents communicate exclusively through \texttt{ResearchState} (\texttt{backend/app/state.py}), a \texttt{TypedDict} organized into logical categories: run identification (\texttt{run\_id}, \texttt{status}, timestamps), user request (\texttt{research\_query}, \texttt{domain}, \texttt{objective}, \texttt{constraints}, \texttt{research\_mode}, \texttt{timeline}, \texttt{regional\_focus}), retrieval artifacts (\texttt{research\_plan}, \texttt{literature\_papers}, \texttt{citation\_registry}, \texttt{retrieval\_stats}), synthesis artifacts (\texttt{structured\_evidence}, \texttt{landscape\_analysis}, \texttt{global\_research\_landscape}, \texttt{india\_research\_landscape}, \texttt{india\_vs\_global}), decision artifacts (\texttt{candidate\_gaps}, \texttt{candidate\_directions}, \texttt{candidate\_ranking}, \texttt{selected\_candidate}, \texttt{selected\_hypothesis}), validation artifacts (\texttt{experiment\_plan}, \texttt{experiment\_result}, \texttt{validation\_mode}, \texttt{evaluation}), and outputs (\texttt{final\_report}, \texttt{report\_path}, \texttt{pdf\_path}, \texttt{progress\_log}).
+
+\section{Quick Search vs.\ Deep Research Architecture}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Quick Search (\texttt{research\_mode="quick"}):} Executes a single-query hybrid search (\texttt{limit=12}), builds the citation registry, performs lightweight deterministic evidence extraction, skips Gemini deep planning, hypothesis generation, and experiment execution, and completes rapidly.
+    \item \textbf{Deep Research (\texttt{research\_mode="deep"}):} Executes the full multi-stage pipeline: Gemini query planning, multi-query corpus funnel across all four providers, regional India fallback, batched structured evidence extraction, landscape and regional comparative synthesis, evidence-backed gap and candidate ranking, hypothesis generation, conditional validation, and multi-section academic PDF compilation.
+\end{itemize}
+
+\section{Academic Retrieval Architecture}
+Figure~\ref{fig:retrieval_funnel} illustrates the staged retrieval funnel implemented in \texttt{literature\_search.py} and \texttt{research\_agent.py}. Multiple queries are dispatched across OpenAlex, arXiv, Semantic Scholar (with immediate fast-fail on HTTP 429), and Crossref; records are normalized into \texttt{LiteraturePaper} dictionaries, deduplicated by normalized DOI and title, merged to retain the richest abstract and URLs, optionally filtered by publication timeline, ranked by lexical-plus-provider-plus-citation scoring, and indexed into the central citation registry.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=5mm and 5mm,
+    blk/.style={draw, rounded corners=2pt, fill=gray!8, minimum width=2.4cm, minimum height=7mm, align=center, font=\scriptsize},
+    wide/.style={draw, rounded corners=2pt, fill=blue!6, minimum width=10.5cm, minimum height=7mm, align=center, font=\footnotesize},
+    arr/.style={->, >=Stealth, thick}
+]
+\node[wide] (qp) {Dynamic Query Plan ($Q = \{q_1, \dots, q_k\}$) via Gemini};
+\node[blk, below left=7mm and -2.2cm of qp] (oa) {OpenAlex API};
+\node[blk, right=4mm of oa] (ax) {arXiv Atom API};
+\node[blk, right=4mm of ax] (s2) {Semantic Scholar\\(429 Fast-Fail)};
+\node[blk, right=4mm of s2] (cr) {Crossref API};
+\node[wide, below=20mm of qp] (dedup) {Normalization, DOI/Title Deduplication \& Metadata Merge ($P_{\text{uniq}}$)};
+\node[wide, below=5mm of dedup] (rank) {Timeline Filter $\rightarrow$ Relevance Ranking $\rightarrow$ Selected Corpus ($P_{\text{sel}}$)};
+\node[wide, below=5mm of rank] (reg) {Central Citation Registry (\texttt{paper\_001} $\rightarrow$ \texttt{[1]})};
+
+\draw[arr] (qp) -- (oa.north);
+\draw[arr] (qp) -- (ax.north);
+\draw[arr] (qp) -- (s2.north);
+\draw[arr] (qp) -- (cr.north);
+\draw[arr] (oa.south) -- (oa.south |- dedup.north);
+\draw[arr] (ax.south) -- (ax.south |- dedup.north);
+\draw[arr] (s2.south) -- (s2.south |- dedup.north);
+\draw[arr] (cr.south) -- (cr.south |- dedup.north);
+\draw[arr] (dedup) -- (rank);
+\draw[arr] (rank) -- (reg);
+\end{tikzpicture}
+\caption{Multi-provider academic literature retrieval and citation registration pipeline.}
+\label{fig:retrieval_funnel}
+\end{figure}
+
+\section{RAG Architecture}
+The RAG subsystem (\texttt{backend/app/rag/}) provides vector-indexed grounding over ingested research documents. Documents are loaded via \texttt{document\_loader.py}, split into overlapping chunks (\texttt{RAG\_CHUNK\_SIZE=1000}, \texttt{RAG\_CHUNK\_OVERLAP=150}) by \texttt{chunker.py}, embedded via \texttt{embeddings.py} using \texttt{gemini-embedding-001}, stored in ChromaDB (\texttt{vector\_store.py}, collection \texttt{arda\_research\_papers}), and queried by \texttt{retriever.py} (\texttt{RAG\_TOP\_K=5}, \texttt{RAG\_SIMILARITY\_THRESHOLD=0.50}) with graceful fallback if the vector store is empty or offline.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=5mm,
+    blk/.style={draw, rounded corners=2pt, fill=gray!8, minimum width=2.2cm, minimum height=7.5mm, align=center, font=\scriptsize},
+    arr/.style={->, >=Stealth, thick}
+]
+\node[blk] (doc) {Documents /\\Abstracts};
+\node[blk, right=of doc] (chk) {Chunker\\(1000 / 150)};
+\node[blk, right=of chk] (emb) {Gemini\\Embeddings};
+\node[blk, right=of emb] (vdb) {ChromaDB\\Vector Store};
+\node[blk, right=of vdb] (ret) {Top-$k$ Cosine\\Retriever};
+
+\draw[arr] (doc) -- (chk);
+\draw[arr] (chk) -- (emb);
+\draw[arr] (emb) -- (vdb);
+\draw[arr] (vdb) -- (ret);
+\end{tikzpicture}
+\caption{ARDA Retrieval-Augmented Generation (RAG) ingestion and retrieval pipeline.}
+\label{fig:rag_pipeline}
+\end{figure}
+
+\section{Citation, Persistence, and PDF Architectures}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Citation Architecture (\texttt{citation\_registry.py}):} Every selected paper receives a deterministic \texttt{source\_id} and \texttt{citation\_number}. Synthesized sections cite \texttt{[paper\_XXX]} IDs, which are programmatically resolved to \texttt{[1]}, \texttt{[2]}, \dots, and the References section is built purely from stored provider metadata.
+    \item \textbf{Persistence Architecture (\texttt{persistence.py}):} Research runs are persisted in SQLite (\texttt{data/arda\_runs.db}) with run metadata, counts, selected candidate, report/PDF paths, and full serialized JSON state.
+    \item \textbf{Report and PDF Architecture (\texttt{academic\_report\_builder.py}, \texttt{pdf\_generator.py}):} Deep Research reports are assembled into structured Markdown and rendered into A4 academic PDFs using ReportLab with a dedicated title page, running headers/footers, page numbers, wrapped tables, and clickable DOI/URL links.
+\end{itemize}
+
+\section{Sequence Diagram for Deep Research}
+Figure~\ref{fig:sequence_diagram} summarizes the temporal interaction between the user, frontend, FastAPI, LangGraph agents, external APIs, and ReportLab during a Deep Research run.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=2.6cm,
+    actor/.style={draw, fill=gray!10, minimum width=2.0cm, minimum height=6.5mm, align=center, font=\scriptsize\bfseries},
+    msg/.style={->, >=Stealth, thick},
+    ret/.style={->, >=Stealth, dashed}
+]
+\node[actor] (fe) {Frontend};
+\node[actor, right=1.3cm of fe] (api) {FastAPI};
+\node[actor, right=1.3cm of api] (lg) {LangGraph};
+\node[actor, right=1.3cm of lg] (ext) {APIs / Gemini};
+
+\draw[dashed] (fe.south) -- ++(0,-6.4cm);
+\draw[dashed] (api.south) -- ++(0,-6.4cm);
+\draw[dashed] (lg.south) -- ++(0,-6.4cm);
+\draw[dashed] (ext.south) -- ++(0,-6.4cm);
+
+\draw[msg] ($(fe.south)+(0,-0.6cm)$) -- node[above, font=\scriptsize] {\texttt{POST /api/research}} ($(api.south)+(0,-0.6cm)$);
+\draw[ret] ($(api.south)+(0,-1.2cm)$) -- node[above, font=\scriptsize] {\texttt{run\_id} (async)} ($(fe.south)+(0,-1.2cm)$);
+\draw[msg] ($(api.south)+(0,-1.6cm)$) -- node[above, font=\scriptsize] {\texttt{run\_research()}} ($(lg.south)+(0,-1.6cm)$);
+\draw[msg] ($(lg.south)+(0,-2.3cm)$) -- node[above, font=\scriptsize] {Plan + Search 4 APIs} ($(ext.south)+(0,-2.3cm)$);
+\draw[ret] ($(ext.south)+(0,-2.9cm)$) -- node[above, font=\scriptsize] {Papers + Metadata} ($(lg.south)+(0,-2.9cm)$);
+\draw[msg] ($(fe.south)+(0,-3.4cm)$) -- node[above, font=\scriptsize] {Poll \texttt{/status}} ($(api.south)+(0,-3.4cm)$);
+\draw[msg] ($(lg.south)+(0,-4.0cm)$) -- node[above, font=\scriptsize] {Extract, Landscape, Gaps} ($(ext.south)+(0,-4.0cm)$);
+\draw[ret] ($(ext.south)+(0,-4.6cm)$) -- node[above, font=\scriptsize] {Structured JSON} ($(lg.south)+(0,-4.6cm)$);
+\draw[ret] ($(lg.south)+(0,-5.3cm)$) -- node[above, font=\scriptsize] {Final State + A4 PDF} ($(api.south)+(0,-5.3cm)$);
+\draw[ret] ($(api.south)+(0,-5.9cm)$) -- node[above, font=\scriptsize] {\texttt{GET /research/\{id\}} + \texttt{/pdf}} ($(fe.south)+(0,-5.9cm)$);
+\end{tikzpicture}
+\caption{Sequence diagram of an asynchronous Deep Research execution.}
+\label{fig:sequence_diagram}
+\end{figure}

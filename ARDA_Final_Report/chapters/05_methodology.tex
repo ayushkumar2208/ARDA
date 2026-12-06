@@ -1,0 +1,80 @@
+\chapter{Methodology}
+\label{ch:methodology}
+
+\section{Overall Research Methodology}
+ARDA formalizes autonomous research orchestration as a deterministic-control, LLM-assisted state transformation over \texttt{ResearchState}. Each stage consumes verified artifacts from prior stages and emits structured outputs without allowing the language model to fabricate bibliographic metadata or empirical metrics.
+
+\section{Research Understanding and Dynamic Planning}
+Given user input $(q, \text{domain}, \text{objective}, \text{timeline}, \text{constraints}, \text{regional\_focus})$, the Research Agent classifies the inquiry into one of six categories (\textit{broad}, \textit{narrow}, \textit{exploratory}, \textit{comparative}, \textit{methodological}, or \textit{experimental}) and estimates its complexity. Using a structured Gemini JSON call, ARDA dynamically generates $8$--$12$ domain-specific academic queries and $2$--$3$ regional queries (defaulting to India). No topic-specific query lists are hardcoded; if Gemini is unavailable, deterministic query expansion provides a safe fallback.
+
+\section{Multi-Provider Retrieval, Deduplication, and Ranking}
+In \texttt{search\_literature\_corpus()}, each planned query is executed across OpenAlex, arXiv, Semantic Scholar, and Crossref. Discovered records $P_{\text{disc}}$ are normalized into \texttt{LiteraturePaper} structures and deduplicated by normalized DOI first, then provider ID, and finally normalized title, yielding $P_{\text{uniq}}$. Complementary metadata (abstracts, DOIs, URLs, venues) is merged across duplicate records. When a timeline filter is specified, papers outside $[y_{\min}, y_{\max}]$ are excluded.
+
+Remaining papers are ranked using a composite relevance score combining lexical token overlap $R_{\text{lex}}(q, p)$, provider rank $R_{\text{prov}}(p)$, normalized citation count $R_{\text{cit}}(p)$, and metadata completeness $M(p)$:
+\begin{equation}
+    \text{Score}(q, p) = 0.45\, R_{\text{lex}}(q, p) + 0.40\, R_{\text{prov}}(p) + 0.05\, R_{\text{cit}}(p) + M(p)
+\end{equation}
+where $R_{\text{lex}}(q, p) = 0.70\, \text{overlap}(q, \text{title}) + 0.30\, \text{overlap}(q, \text{abstract})$ and $M(p) \in [0, 0.20]$ rewards presence of an abstract ($+0.10$), DOI ($+0.05$), and authors ($+0.05$). If fewer than two India-relevant papers appear in $P_{\text{sel}}$, ARDA triggers a focused regional fallback query before finalizing the central citation registry (\texttt{paper\_001} $\rightarrow$ \texttt{[1]}).
+
+\section{Structured Evidence Extraction and RAG}
+In Deep Research mode, the Analysis Agent processes up to 24 abstract-bearing papers in batches of 8 via Gemini, extracting structured evidence records (\textit{paper\_objective}, \textit{research\_problem}, \textit{methodology}, \textit{dataset\_or\_sample}, \textit{technology\_or\_model}, \textit{important\_findings}, \textit{limitations}, \textit{future\_work}, \textit{research\_theme}, and \textit{relevance\_to\_objective}) strictly from supplied titles and abstracts. When document embeddings are ingested into ChromaDB, the RAG retriever computes cosine similarity:
+\begin{equation}
+    \text{sim}(\mathbf{u}, \mathbf{v}) = \frac{\mathbf{u} \cdot \mathbf{v}}{\|\mathbf{u}\| \, \|\mathbf{v}\|}
+\end{equation}
+returning top-$k$ chunks exceeding \texttt{RAG\_SIMILARITY\_THRESHOLD} ($0.50$).
+
+\section{Landscape, Global, and India-Specific Synthesis}
+Using the structured evidence corpus, ARDA synthesizes:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Existing Research Landscape:} Answers what has already been done in the field, identifying major themes, established approaches, recent advances, emerging trends, and temporal evolution strictly supported by retrieved publication years.
+    \item \textbf{Global Research Landscape:} Summarizes global themes, representative methodologies, and challenges.
+    \item \textbf{India-Specific Research and Comparison:} Evaluates only papers mentioning India/Indian in title, abstract, or venue. If fewer than two regional papers are retrieved, ARDA explicitly states that insufficient India-specific evidence was retrieved rather than inventing regional findings.
+\end{itemize}
+
+\section{Gap Discovery, Candidate Generation, and Heuristic Ranking}
+The Gap Agent synthesizes 3--5 evidence-backed gaps specifying existing work, supporting \texttt{[paper\_XXX]} citations, unresolved problems, why the gap exists, opportunity, impact, feasibility, and confidence. From these gaps, ARDA generates 3--5 candidate research directions and ranks them using an explicit weighted heuristic score:
+\begin{equation}
+    S(c) = \sum_{i=1}^{7} w_i \, s_i(c), \quad s_i(c) \in \{1, \dots, 10\}
+\end{equation}
+with weights $w = (0.20, 0.18, 0.18, 0.16, 0.12, 0.08, 0.08)$ across \textit{evidence gap}, \textit{evidence support}, \textit{objective relevance}, \textit{potential impact}, \textit{feasibility}, \textit{data availability}, and \textit{estimated novelty}. These scores are explicitly labelled as \textbf{heuristic ARDA decision scores} for prioritization, not scientifically validated metrics.
+
+\section{Hypothesis, Conditional Experimentation, and Refinement}
+The Hypothesis Agent formulates a domain-appropriate research question and hypothesis for the top-ranked candidate. Next, the Experiment Agent checks whether a real local dataset exists in \texttt{data/raw} or \texttt{data/processed} and whether the generated Python script avoids synthetic placeholder data. Only when computational validation is genuinely feasible does \texttt{code\_executor.py} run the AST-validated script; otherwise, ARDA sets \texttt{validation\_mode = "proposed"} and documents a proposed validation methodology without fabricating results. The Evaluation Agent assesses outcomes and can trigger bounded refinement ($k < k_{\max} = 3$).
+
+\section{ARDA Deep Research Algorithm}
+Algorithm~\ref{alg:arda_deep} formalizes the end-to-end Deep Research execution flow.
+
+\begin{algorithm}[H]
+\caption{ARDA Deep Research Orchestration Algorithm}
+\label{alg:arda_deep}
+\begin{algorithmic}[1]
+\Require Topic $q$, domain $d$, objective $o$, timeline $T$, constraints $C$, region $R$
+\Ensure Final \texttt{ResearchState}, Markdown report, and A4 PDF
+\State Initialize \texttt{ResearchState} with \texttt{run\_id} and $k \gets 0$
+\State $(P_{\text{plan}}, Q) \gets \text{PlanResearch}(q, d, o, T, C, R)$ \Comment{8--12 academic + 2--3 regional queries}
+\State $(P_{\text{disc}}, P_{\text{uniq}}, P_{\text{sel}}) \gets \text{SearchCorpus}(Q, T)$ \Comment{OpenAlex, arXiv, Semantic Scholar, Crossref}
+\If{$\text{CountRegional}(P_{\text{sel}}, R) < 2$}
+    \State $P_{\text{sel}} \gets \text{Deduplicate}(P_{\text{sel}} \cup \text{SearchRegional}(q, R))$
+\EndIf
+\State $\mathcal{R} \gets \text{BuildCitationRegistry}(P_{\text{sel}})$ \Comment{\texttt{paper\_001} $\rightarrow$ \texttt{[1]}}
+\State $E_{\text{struct}} \gets \text{ExtractStructuredEvidenceBatched}(P_{\text{sel}})$
+\State $(L_{\text{exist}}, L_{\text{global}}, L_{\text{reg}}, L_{\text{comp}}) \gets \text{SynthesizeLandscapes}(E_{\text{struct}}, P_{\text{sel}}, R)$
+\State $G \gets \text{IdentifyGaps}(E_{\text{struct}}, L_{\text{exist}}, L_{\text{reg}})$
+\State $(\mathcal{C}, c^*) \gets \text{GenerateAndRankCandidates}(G, o, C)$ \Comment{Heuristic priority scoring}
+\Repeat
+    \State $H \gets \text{FormulateHypothesis}(c^*, G, \text{RAGRetrieve}(c^*))$
+    \If{$\text{IsComputationallyFeasible}(H, \text{data\_dir})$}
+        \State $\text{plan} \gets \text{DesignExperiment}(H)$
+        \State $\text{res} \gets \text{ExecuteGuardedAST}(\text{plan})$
+    \Else
+        \State $\text{validation\_mode} \gets \text{"proposed"}$
+    \EndIf
+    \State $\text{eval} \gets \text{Evaluate}(\text{res}, E_{\text{struct}}, G)$
+    \State $k \gets k + 1$
+\Until{$\neg \text{eval.requires\_refinement}$ \textbf{or} $k \ge k_{\max}$}
+\State $M \gets \text{BuildAcademicReport}(\text{state}, \mathcal{R})$ \Comment{Programmatic references}
+\State $\text{pdf\_path} \gets \text{GenerateA4PDF}(\text{state}, M)$
+\State \text{PersistSQLite}(\text{state})
+\State \Return \text{state}
+\end{algorithmic}
+\end{algorithm}

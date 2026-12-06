@@ -1,0 +1,23 @@
+\chapter{Limitations and Future Scope}
+\label{ch:limitations}
+
+\section{Current Limitations}
+An honest evaluation of the current ARDA implementation identifies the following limitations:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{External API Dependence:} Literature discovery depends on uptime and rate limits of OpenAlex, arXiv, Crossref, and Semantic Scholar (which throttles unauthenticated requests with HTTP 429).
+    \item \textbf{Gemini Availability and Quota:} Transient HTTP 503 high-demand errors or API quota exhaustion on Gemini can degrade Deep Research synthesis to deterministic fallbacks.
+    \item \textbf{Abstract-Level Evidence:} Unless a user uploads full PDFs into the RAG pipeline, retrieval across external APIs operates primarily on titles and abstracts rather than full-text manuscripts.
+    \item \textbf{Heuristic Decision Scoring:} Candidate ranking scores ($S(c)$) are transparent heuristic decision weights rather than empirically validated scientific metrics.
+    \item \textbf{Limited Quantitative Benchmarking:} While functional, smoke, and case-study runs are verified, large-scale user studies and automated precision/recall benchmarks across hundreds of topics have not yet been conducted.
+    \item \textbf{Medical Disclaimer:} Outputs on medical topics (such as \textit{Tumor} or \textit{Chronic Kidney Disease}) provide academic literature synthesis only and must not be treated as clinical or patient-specific medical advice.
+\end{enumerate}
+
+\section{Future Scope}
+Future extensions building on the modular ARDA architecture include:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Full-Text Open-Access Parsing:} Automated download and chunking of open-access PDFs (from arXiv and OpenAlex \texttt{oa\_url}) into ChromaDB during Deep Research.
+    \item \textbf{Citation Graph Traversal:} Expanding seed papers via backward references and forward citations to surface foundational and follow-up works.
+    \item \textbf{Containerized Experiment Sandbox:} Running computational validation inside isolated Docker containers with curated benchmark datasets.
+    \item \textbf{Human-in-the-Loop Checkpoints:} Allowing researchers to approve or re-rank candidate directions before hypothesis and validation stages execute.
+    \item \textbf{Optional Local Model Routing:} Re-introducing local open-weight models or experimental architectures (such as QUBERA) behind standardized Model Context Protocol (MCP) interfaces once validated.
+\end{itemize}

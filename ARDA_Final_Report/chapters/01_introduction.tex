@@ -1,0 +1,59 @@
+\chapter{Introduction}
+\label{ch:introduction}
+
+\section{Background}
+The volume of peer-reviewed articles, preprints, and technical reports published across scientific and engineering disciplines continues to expand rapidly. Open scholarly indices such as OpenAlex~\cite{priem2022openalex}, arXiv~\cite{ginsparg2011arxiv}, Semantic Scholar~\cite{kinney2023semantic}, and Crossref~\cite{hendricks2020crossref} collectively catalog hundreds of millions of research works. For students, academic researchers, and research-and-development teams, conducting a thorough literature survey and formulating a well-grounded research direction has become increasingly time-consuming. Before proposing a new hypothesis or experiment, a researcher must decompose a broad topic into searchable sub-questions, query multiple bibliographic databases, filter duplicate or irrelevant entries, read and synthesize findings across studies, compare regional and global trends, identify unresolved limitations, and verify whether a proposed investigation can be empirically validated.
+
+Recent advances in Large Language Models (LLMs), such as the Gemini family~\cite{geminiteam2024gemini}, have enabled conversational assistants capable of summarizing text, drafting prose, and answering conceptual questions. However, interacting with a general-purpose LLM directly through a single chat prompt suffers from fundamental limitations in academic research workflows. Without external bibliographic retrieval, standalone language models rely on static parametric memory, cannot access newly published preprints, and frequently fabricate paper titles, authors, Digital Object Identifiers (DOIs), or quantitative claims. Furthermore, single-turn prompting treats research as a one-shot text-generation task rather than a structured, multi-stage inquiry with explicit state, intermediate verification, and traceable evidence.
+
+\section{Motivation}
+In practice, credible research is not merely question answering; it is an iterative, evidence-driven orchestration process. A researcher does not jump directly from a two-word topic such as ``Tumor'' or ``Retrieval Augmented Generation'' to a final conclusion. Instead, each stage informs the next: initial literature discovery shapes the understanding of what has already been done; structured extraction across multiple papers reveals methodological patterns and limitations; comparing global literature with regional studies (such as India-specific investigations) exposes contextual gaps; candidate directions are weighed against feasibility and data availability; and validation is attempted only when an appropriate dataset and protocol exist.
+
+Motivated by these requirements, the \textbf{Autonomous Research \& Development Agent (ARDA)} project was conceived as a generalized, domain-agnostic orchestration framework. Rather than replacing the language model's reasoning capability, ARDA wraps the Gemini API inside a deterministic-plus-agentic control plane built with LangGraph~\cite{langgraph2024}, FastAPI~\cite{ramirez2018fastapi}, ChromaDB~\cite{chromadb2024}, and four live academic metadata APIs. The core motivation is to make every major claim in an AI-assisted research report traceable to real retrieved publications and to separate retrieved evidence from synthesized hypotheses and proposed methodologies.
+
+\section{Problem Statement}
+The central engineering and research problem addressed by this project is formulated as follows:
+
+\begin{quote}
+\textit{How can a generalized AI system coordinate an evidence-driven research cycle—retrieving and analysing scholarly literature from multiple external providers, mapping existing global and regional research landscapes, identifying evidence-backed gaps, ranking candidate research directions, formulating domain-appropriate research questions and validation methodologies, and generating a citation-traceable academic report—while preventing metadata fabrication and gracefully handling external API failures?}
+\end{quote}
+
+\section{Proposed Solution}
+ARDA addresses this problem through a modular, stateful multi-agent architecture. The system exposes two distinct user workflows from a unified, minimalistic web interface:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Quick Search (Default):} A low-latency mode designed for rapid literature discovery. It queries OpenAlex, arXiv, Semantic Scholar, and Crossref in hybrid mode, deduplicates and ranks retrieved papers, and presents clickable source links, abstracts, and a concise overview.
+    \item \textbf{Deep Research:} A comprehensive multi-stage pipeline orchestrated via LangGraph. It performs topic understanding and dynamic query planning via Gemini, executes multi-query retrieval across all four providers, builds a central citation registry, extracts structured evidence records, maps existing, global, and India-specific research landscapes, identifies evidence-backed research gaps, generates and heuristically ranks 3--5 candidate research directions, formulates a research question and hypothesis, conditionally executes guarded validation code or produces a proposed validation methodology, and compiles a structured academic report rendered into an A4 PDF via ReportLab~\cite{reportlab2024}.
+\end{enumerate}
+
+\section{Project Objectives}
+The specific objectives of the ARDA Major Project are:
+\begin{enumerate}[leftmargin=2em]
+    \item To design and implement a stateful multi-agent research orchestration workflow using LangGraph and FastAPI.
+    \item To integrate four real academic literature APIs (OpenAlex, arXiv, Semantic Scholar, and Crossref) with DOI/title deduplication, lexical-plus-provider relevance ranking, and rate-limit fault tolerance.
+    \item To implement a Retrieval-Augmented Generation (RAG) subsystem backed by Gemini embeddings and ChromaDB for document and evidence grounding.
+    \item To enforce strict citation traceability through a central reference registry (\texttt{paper\_001} $\rightarrow$ \texttt{[1]}) and programmatic bibliography construction so that Gemini cannot invent references.
+    \item To support domain-adaptive evidence synthesis, including existing landscape mapping, global-versus-India comparative analysis (with honest disclosure when regional evidence is insufficient), research gap discovery, and transparent heuristic candidate ranking.
+    \item To implement conditional validation that executes guarded Python code only when a suitable dataset and computational protocol exist, falling back to a proposed validation methodology otherwise.
+    \item To persist research runs in SQLite, stream real execution progress to a minimalistic web frontend, and export print-ready A4 academic PDF reports.
+\end{enumerate}
+
+\section{Scope}
+ARDA is designed as a generalized academic research assistant and decision-support prototype. Its scope encompasses:
+\begin{itemize}[leftmargin=2em]
+    \item Automated bibliographic discovery across open scholarly metadata APIs (without brittle HTML scraping of search engines such as Google Scholar).
+    \item Abstract-level and user-uploaded document analysis across diverse domains (including computer science, biomedical research, and renewable energy).
+    \item Structured synthesis, gap identification, candidate prioritization, and academic report/PDF generation.
+\end{itemize}
+Conversely, ARDA is \textbf{not} a clinical decision-support system (for medical queries, outputs carry an explicit research-use disclaimer), does not bypass publisher paywalls to scrape full-text PDFs, and does not claim scientifically validated novelty scores.
+
+\section{Contributions}
+The principal engineering contributions of the final ARDA system are:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Evidence-Driven Orchestration Pipeline:} A seven-agent LangGraph state machine separating literature retrieval, structured evidence extraction, gap/candidate decision-making, hypothesis formulation, conditional experimentation, evaluation, and reporting.
+    \item \textbf{Central Citation Registry and Anti-Hallucination Guardrails:} Programmatic assignment of stable source identifiers and DOIs/URLs from provider metadata, combined with strict separation between retrieved evidence, synthesis, and proposed validation.
+    \item \textbf{Resilient Multi-Provider Retrieval Funnel:} Integration of OpenAlex, arXiv, Semantic Scholar (with HTTP 429 fast-fail), and Crossref, ensuring uninterrupted operation when individual providers throttle requests.
+    \item \textbf{End-to-End Persistence and Academic PDF Export:} SQLite-backed run recovery, real-time status polling in the frontend, and an automated ReportLab A4 PDF pipeline.
+\end{itemize}
+
+\section{Report Organization}
+The remainder of this report is organized as follows. Chapter~\ref{ch:literature} reviews the academic foundations of LLM research assistants, RAG, agentic workflows, and scholarly APIs. Chapter~\ref{ch:requirements} details functional, non-functional, and system requirements. Chapter~\ref{ch:architecture} presents the system architecture, component interactions, and TikZ architecture diagrams. Chapter~\ref{ch:methodology} formalizes the Deep Research algorithm, ranking heuristics, and citation architecture. Chapter~\ref{ch:implementation} maps the design to the actual codebase, including the evolution from the mid-semester prototype. Chapter~\ref{ch:results} documents system testing, provider behaviour, and real case studies (\textit{Tumor}, \textit{EV Batteries}, \textit{Solar Energy}). Chapter~\ref{ch:discussion} discusses design trade-offs and addresses why ARDA goes beyond direct Gemini prompting. Chapter~\ref{ch:limitations} outlines current limitations and future scope, and Chapter~\ref{ch:conclusion} concludes the report.

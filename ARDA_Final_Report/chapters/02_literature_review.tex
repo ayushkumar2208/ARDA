@@ -1,0 +1,42 @@
+\chapter{Literature Review}
+\label{ch:literature}
+
+\section{AI-Assisted Research Systems}
+Early digital research tools focused on keyword-based bibliographic indexing and citation management. With the emergence of neural language models based on the Transformer architecture~\cite{vaswani2017attention}, AI-assisted research systems evolved toward semantic search, automated summarization, and question answering over scientific corpora. Despite strong fluency, standalone generative models exhibit two well-documented weaknesses in scientific settings: parametric knowledge cutoffs and factual hallucination, particularly when asked to cite specific papers or empirical metrics~\cite{lewis2020rag}.
+
+\section{Large Language Models in Research}
+Modern frontier and lightweight LLMs, including Google's Gemini series~\cite{geminiteam2024gemini}, demonstrate strong capabilities in instruction following, structured JSON extraction, and cross-document synthesis. When constrained to supplied context and invoked across focused sub-tasks rather than a single monolithic prompt, LLMs serve effectively as reasoning engines inside larger software pipelines~\cite{wei2022cot}. In ARDA, Gemini is utilized specifically for query planning, structured evidence extraction, thematic synthesis, gap formulation, candidate generation, and narrative report sections, while bibliographic facts remain anchored to external APIs.
+
+\section{Retrieval-Augmented Generation (RAG)}
+Retrieval-Augmented Generation, introduced by Lewis et al.~\cite{lewis2020rag}, grounds language model outputs by retrieving relevant non-parametric text passages prior to generation. A standard RAG pipeline comprises: (1) document loading, (2) text chunking with overlap to preserve boundary context, (3) dense vector embedding generation~\cite{karpukhin2020dpr}, (4) storage in a vector database such as ChromaDB~\cite{chromadb2024}, and (5) cosine-similarity retrieval of top-$k$ chunks above a similarity threshold. Recent surveys~\cite{gao2024rag} emphasize that RAG improves factual grounding and provenance, though retrieval quality depends on chunk granularity and embedding alignment. ARDA incorporates a dedicated RAG subsystem using Gemini embeddings (\texttt{gemini-embedding-001}) and ChromaDB.
+
+\section{Agentic AI and ReAct-Style Systems}
+Moving beyond single-turn prompting, agentic AI systems interleave reasoning with external tool invocation. The ReAct framework~\cite{yao2023react} demonstrated that coupling chain-of-thought reasoning~\cite{wei2022cot} with environment actions (such as search API calls) reduces hallucination and improves task completion. Subsequent frameworks such as Reflexion~\cite{shinn2023reflexion} introduced verbal self-reflection and bounded iterative refinement loops, enabling agents to revise outputs when evaluation signals indicate weak evidence or execution failures. Recent surveys on LLM-based autonomous agents~\cite{wang2024survey} categorize these architectures around planning, memory, tool use, and evaluation modules—principles directly reflected in ARDA's agent decomposition.
+
+\section{LangChain and LangGraph}
+While linear LLM chains suffice for static pipelines, iterative research workflows require cycles, conditional branching, and shared persistent state. LangGraph~\cite{langgraph2024} models agent workflows as directed graphs over a typed shared state (\texttt{TypedDict}). Each node reads from and writes to the shared state, and conditional edges determine whether execution advances to reporting or loops back for refinement. This explicit graph structure provides auditability and deterministic control flow, which are difficult to guarantee in unstructured multi-agent chat loops.
+
+\section{Multi-Agent and Stateful Research Workflows}
+Decomposing complex workflows into specialized agents—separating literature retrieval from evidence analysis, gap discovery, hypothesis formulation, experimentation, and evaluation—mirrors human research collaboration and prevents prompt overload. In stateful orchestration, intermediate artifacts (such as retrieved paper lists, structured evidence records, and evaluation scores) are preserved in state rather than lost inside conversational context windows.
+
+\section{Automated Scientific Discovery}
+Recent research has explored end-to-end automated scientific discovery. Notably, \textit{The AI Scientist}~\cite{lu2024aiscientist} demonstrated automated idea generation, code experimentation, and paper drafting within narrow machine learning benchmarks, while domain-specific systems such as ChemCrow~\cite{mbran2024chemcrow} and Coscientist~\cite{boiko2023autonomous} integrated LLMs with chemistry tools and laboratory APIs. However, such systems are typically specialized for narrow experimental domains or assume executable code benchmarks exist for every query. ARDA differs by targeting \textbf{generalized research orchestration} across arbitrary academic domains—explicitly falling back to a proposed validation methodology when local computational experimentation is infeasible.
+
+\section{Academic Literature Retrieval}
+Reliable scholarly retrieval requires structured bibliographic APIs rather than brittle HTML scraping of web search engines (such as Google Scholar), which enforce aggressive anti-bot measures and lack stable schemas. ARDA integrates four complementary scholarly APIs:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{OpenAlex}~\cite{priem2022openalex}: An open catalog of over 250 million scholarly works providing titles, inverted-index abstracts, authorships, DOIs, open-access URLs, citation counts, and concept tags without requiring an API key.
+    \item \textbf{arXiv API}~\cite{ginsparg2011arxiv}: An Atom/XML interface providing direct access to preprints, full abstracts, categories, and open-access PDF links across computer science, physics, mathematics, and quantitative biology.
+    \item \textbf{Semantic Scholar Academic Graph API}~\cite{kinney2023semantic}: Provides rich paper metadata, abstracts, citation counts, and fields of study, though unauthenticated clients encounter strict HTTP 429 rate limits.
+    \item \textbf{Crossref REST API}~\cite{hendricks2020crossref}: Authoritative DOI registration metadata covering journals, conference proceedings, publishers, and publication dates.
+\end{itemize}
+
+\section{Research Gap in Existing Systems}
+A clear gap exists between two extremes in current AI research tools:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Literature Search and Summarization Assistants:} Tools that retrieve papers or answer single questions but do not map global versus regional landscapes, synthesize cross-paper limitations, rank candidate research directions, or track validation.
+    \item \textbf{Domain-Locked Autonomous Experimenters:} Systems tailored exclusively to ML code benchmarks~\cite{lu2024aiscientist} or wet-lab chemistry~\cite{boiko2023autonomous} that cannot generalize to broad biomedical, energy, or interdisciplinary topics.
+\end{enumerate}
+
+\section{Positioning of ARDA}
+ARDA positions itself in the middle ground: a \textbf{generalized, evidence-driven research orchestration framework} that combines multi-provider bibliographic retrieval, structured evidence extraction, regional-versus-global comparative analysis, transparent heuristic candidate ranking, conditional guarded experimentation, and programmatic citation-backed PDF reporting.

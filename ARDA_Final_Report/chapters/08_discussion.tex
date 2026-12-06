@@ -1,0 +1,18 @@
+\chapter{Discussion}
+\label{ch:discussion}
+
+\section{What ARDA Demonstrates}
+The implemented ARDA system demonstrates that multi-stage research orchestration—combining dynamic query planning, multi-provider scholarly retrieval, central citation registration, structured evidence extraction, regional comparison, heuristic candidate ranking, and conditional validation—can be engineered cleanly around a general-purpose LLM without collapsing into a single-prompt wrapper.
+
+\section{Why Not Use Gemini Directly?}
+A central evaluation question for any LLM-based research system is: \textit{``Why can we not simply prompt Gemini directly?''} While Gemini provides strong language reasoning, direct prompting alone lacks the architectural guarantees required for academic research:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{External Bibliographic Grounding:} Gemini alone cannot query OpenAlex, arXiv, Semantic Scholar, and Crossref in real time or guarantee that cited DOIs and URLs correspond to existing publications.
+    \item \textbf{Programmatic Citation Traceability:} ARDA assigns deterministic \texttt{paper\_XXX} identifiers in \texttt{citation\_registry.py} and constructs the References section programmatically from provider metadata, preventing fabricated citations.
+    \item \textbf{Structured Shared State and Orchestration:} LangGraph enforces explicit transitions across seven specialized agents, preserving intermediate evidence, gaps, and candidate scores rather than losing them in conversational context.
+    \item \textbf{Regional Comparison Discipline:} By counting and isolating India-relevant papers before synthesis, ARDA explicitly discloses insufficient regional evidence instead of guessing.
+    \item \textbf{Conditional Validation and Persistence:} ARDA separates executed computational results from proposed validation methodologies, persists runs in SQLite, and compiles standardized A4 academic PDFs.
+\end{itemize}
+
+\section{Design Trade-Offs and Evolution of Scope (QUBERA)}
+During mid-semester planning, an experimental custom 10M-parameter decoder-only Transformer (\textit{QUBERA}) and a Gemini/QUBERA model router were explored as a possible secondary direction. In the final project scope, QUBERA was intentionally deprioritized and is \textbf{not} part of the active system. Consolidating the reasoning layer exclusively around Google's Gemini API (\texttt{gemini-flash-latest} with \texttt{gemini-2.5-flash-lite} fallback) allowed engineering effort to focus on ARDA's primary contribution: evidence-grounded research orchestration, citation traceability, and academic PDF quality.

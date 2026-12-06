@@ -1,0 +1,133 @@
+\chapter{Implementation}
+\label{ch:implementation}
+
+\section{Technology Stack}
+Table~\ref{tab:tech_stack} lists the verified technologies used in the final ARDA implementation.
+
+\begin{table}[H]
+\centering
+\caption{ARDA Technology Stack}
+\label{tab:tech_stack}
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}p{4.4cm}X@{}}
+\toprule
+\textbf{Layer} & \textbf{Technology} & \textbf{Purpose} \\
+\midrule
+Backend API & Python 3.13, FastAPI, Uvicorn, Pydantic & REST endpoints, request validation, background execution \\
+Orchestration & LangGraph, LangChain & Stateful multi-agent graph and conditional routing \\
+Reasoning LLM & Google Gemini (\texttt{gemini-flash-latest}, fallback \texttt{gemini-2.5-flash-lite}) & Query planning, evidence extraction, synthesis, gap/candidate generation \\
+RAG \& Embeddings & ChromaDB, \texttt{gemini-embedding-001} & Vector storage and cosine-similarity chunk retrieval \\
+Academic APIs & OpenAlex, arXiv, Semantic Scholar, Crossref & Real-time scholarly metadata and abstract retrieval \\
+Persistence & SQLite 3 (\texttt{data/arda\_runs.db}) & Persistent storage of run metadata, counts, and JSON state \\
+PDF Generation & ReportLab 5.1.3 & Print-ready A4 academic PDF compilation \\
+Frontend & HTML5, CSS3, Vanilla JavaScript & Minimalistic dual-mode UI, live polling, source/PDF viewing \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Repository Structure}
+Excluding virtual environments and caches, the implemented repository is organized cleanly into backend orchestration, RAG, tools, frontend, data, and report outputs:
+
+\begin{lstlisting}[caption={Simplified ARDA Repository Structure},label={lst:repo_tree}]
+ARDA_FINAL_22/
+|-- .env
+|-- backend/
+|   |-- requirements.txt
+|   |-- app/
+|       |-- main.py, config.py, state.py, graph.py
+|       |-- agents/
+|       |   |-- research_agent.py, analysis_agent.py, gap_agent.py
+|       |   |-- hypothesis_agent.py, experiment_agent.py
+|       |   |-- evaluation_agent.py, report_agent.py
+|       |-- rag/
+|       |   |-- chunker.py, embeddings.py, ingestion.py
+|       |   |-- retriever.py, vector_store.py
+|       |-- tools/
+|           |-- literature_search.py, gemini_client.py
+|           |-- citation_registry.py, persistence.py
+|           |-- code_executor.py, document_loader.py, evaluator.py
+|           |-- academic_report_builder.py, pdf_generator.py
+|-- frontend/
+|   |-- index.html, css/style.css
+|   |-- js/ (app.js, research.js, files.js, pages.js, i18n.js)
+|-- data/ (arda_runs.db)
+|-- reports/ (generated .md and .pdf reports)
+|-- vector_db/ (chroma.sqlite3)
+\end{lstlisting}
+
+\section{API Layer and Key Modules}
+The FastAPI server (\texttt{backend/app/main.py}) exposes REST endpoints under \texttt{/api} (detailed in Appendix~\ref{app:api}), including \texttt{POST /api/research} (supporting \texttt{mode="quick"|"deep"} and \texttt{run\_async=true}), \texttt{GET /api/research/\{run\_id\}/status} for live polling, \texttt{GET /api/research/\{run\_id\}/pdf} for A4 PDF delivery, and \texttt{DELETE /api/research/\{run\_id\}}.
+
+Listing~\ref{lst:citation_reg} shows a representative snippet from \texttt{citation\_registry.py} demonstrating how real provider metadata is assigned deterministic source IDs without fabricating missing DOIs.
+
+\begin{lstlisting}[language=Python,caption={Central Citation Registry assignment in \texttt{citation\_registry.py}},label={lst:citation_reg}]
+entry = {
+    "source_id": f"paper_{idx:03d}",
+    "citation_number": idx,
+    "title": _clean(p.get("title")) or "Untitled Work",
+    "authors_formatted": _format_authors(p.get("authors")),
+    "year": p.get("publication_year"),
+    "doi": doi or "DOI unavailable",
+    "url": url,
+    "pdf_url": pdf_url,
+    "provider": _clean(p.get("source")) or "unknown",
+}
+\end{lstlisting}
+
+\section{Error Handling and Resilience}
+Three key resilience mechanisms were implemented across the backend:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Semantic Scholar 429 Fast-Fail:} In \texttt{literature\_search.py}, \texttt{\_request\_with\_retries()} inspects HTTP status codes on \texttt{RequestException} and breaks immediately on HTTP 429, preventing multi-minute stalls across 12+ queries while OpenAlex, arXiv, and Crossref continue returning results.
+    \item \textbf{Gemini 503 Bounded Retry and Fallback:} In \texttt{gemini\_client.py}, \texttt{\_call\_gemini\_with\_retry()} performs up to two attempts on \texttt{LLM\_MODEL} with short backoff ($1.5\text{ s}$) on transient \texttt{503}/\texttt{429} errors and a single fallback attempt on \texttt{gemini-2.5-flash-lite}, raising an error rather than inventing fake output if all attempts fail.
+    \item \textbf{AST-Guarded Experiment Execution:} In \texttt{code\_executor.py}, generated Python code is parsed via \texttt{ast.parse()} to block restricted imports and calls before subprocess execution, and \texttt{experiment\_agent.py} skips execution whenever synthetic placeholder tokens are detected without a local dataset.
+\end{enumerate}
+
+\section{Evolution from Mid-Sem Prototype to Final System}
+Table~\ref{tab:evolution} documents the verified evolution of ARDA from its mid-semester prototype to the final implementation.
+
+\begin{table}[H]
+\centering
+\caption{Evolution from Mid-Semester Prototype to Final System}
+\label{tab:evolution}
+\begin{tabularx}{\textwidth}{@{}p{3.2cm}p{4.0cm}p{4.2cm}X@{}}
+\toprule
+\textbf{Component} & \textbf{Mid-Sem Status} & \textbf{Final Status} & \textbf{Key Change} \\
+\midrule
+Literature Providers & Semantic Scholar \& Crossref & OpenAlex, arXiv, Semantic Scholar, Crossref & Added OpenAlex + arXiv + 429 fast-fail funnel \\
+LLM Layer & Gemini + planned QUBERA router & Gemini-only (\texttt{gemini-flash-latest}) & Consolidated on Gemini; QUBERA deprioritized \\
+Frontend Execution & Simulated timer \& demo papers & Live FastAPI \texttt{/status} polling \& browser fallback & Removed fake embedding results; wired real backend \\
+Citations & Unstructured paper lists & Central citation registry & Stable \texttt{paper\_XXX} $\rightarrow$ \texttt{[n]} programmatic refs \\
+Persistence & In-memory dictionary only & SQLite (\texttt{data/arda\_runs.db}) & Runs survive server restarts \\
+PDF Export & Browser \texttt{about:blank} print & ReportLab A4 PDF generator & Dedicated title page, tables, headers, links \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Final Implementation Status}
+Table~\ref{tab:impl_status} summarizes the verified implementation status of every major component in the repository.
+
+\begin{longtable}{@{}p{4.2cm}p{3.2cm}p{6.6cm}@{}}
+\caption{Final Implementation Status of ARDA Components} \label{tab:impl_status} \\
+\toprule
+\textbf{Component} & \textbf{Final Status} & \textbf{Evidence / Notes} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Component} & \textbf{Final Status} & \textbf{Evidence / Notes} \\
+\midrule
+\endhead
+FastAPI Backend & Implemented & \texttt{backend/app/main.py} with async/sync routes \\
+LangGraph Workflow & Implemented & \texttt{backend/app/graph.py}, 7-agent state machine \\
+Gemini Integration & Implemented & \texttt{gemini\_client.py} with 503 retry/fallback \\
+OpenAlex \& arXiv & Implemented & Verified live in \texttt{literature\_search.py} \\
+Semantic Scholar & Implemented (429 fast-fail) & Fast-fails in $\approx 1.5\text{ s}$ on unauthenticated 429 \\
+Crossref & Implemented & Verified live in \texttt{literature\_search.py} \\
+RAG / ChromaDB & Implemented & \texttt{backend/app/rag/} + graceful fallback \\
+Citation Registry & Implemented & \texttt{backend/app/tools/citation\_registry.py} \\
+SQLite Persistence & Implemented & \texttt{backend/app/tools/persistence.py} \\
+Quick Search & Implemented & Default UI mode; fast single-query retrieval \\
+Deep Research & Implemented & Multi-query, landscape, India/Global, gaps, ranking \\
+Conditional Experiment & Implemented & AST sandbox or \texttt{validation\_mode="proposed"} \\
+Academic Report \& PDF & Implemented & \texttt{academic\_report\_builder.py} + \texttt{pdf\_generator.py} \\
+QUBERA & Not active & Deprioritized experimental direction \\
+\bottomrule
+\end{longtable}

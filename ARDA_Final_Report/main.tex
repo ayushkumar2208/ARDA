@@ -1,0 +1,141 @@
+\documentclass[12pt,a4paper,oneside]{report}
+
+% ------------------------------------------------------------
+% PACKAGES
+% ------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,left=28mm,right=24mm,top=25mm,bottom=25mm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage{setspace}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{listings}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{csquotes}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+
+\usepackage[backend=bibtex,style=numeric,sorting=none]{biblatex}
+\addbibresource{references.bib}
+
+\usepackage[colorlinks=true,linkcolor=black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[noabbrev,capitalize]{cleveref}
+
+% ------------------------------------------------------------
+% FORMATTING & TYPOGRAPHY
+% ------------------------------------------------------------
+\onehalfspacing
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\titleformat{\chapter}[display]
+  {\normalfont\huge\bfseries}
+  {\chaptertitlename\ \thechapter}{14pt}{\Huge}
+\titlespacing*{\chapter}{0pt}{-10pt}{24pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\nouppercase{\leftmark}}
+\fancyhead[R]{\small ARDA — Final Major Project Report}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+\fancypagestyle{plain}{
+  \fancyhf{}
+  \fancyfoot[C]{\thepage}
+  \renewcommand{\headrulewidth}{0pt}
+  \renewcommand{\footrulewidth}{0.4pt}
+}
+
+% Listings setup for Python / JS / JSON snippets
+\definecolor{codebg}{rgb}{0.97,0.97,0.98}
+\definecolor{codeframe}{rgb}{0.85,0.86,0.89}
+\lstset{
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  showstringspaces=false,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  captionpos=b
+}
+
+% Safe screenshot / external image helper so Overleaf compiles cleanly
+% even before optional screenshots are uploaded.
+\newcommand{\ardafigure}[4][0.92\textwidth]{%
+  \begin{figure}[H]
+    \centering
+    \IfFileExists{#2}{%
+      \includegraphics[width=#1]{#2}%
+    }{%
+      \fbox{\parbox{0.86\textwidth}{\centering\vspace{12mm}\textbf{Figure Placeholder}\\[4pt]\texttt{#2}\\[4pt]\small #3\vspace{12mm}}}%
+    }%
+    \caption{#3}
+    \label{#4}
+  \end{figure}
+}
+
+% ------------------------------------------------------------
+% DOCUMENT
+% ------------------------------------------------------------
+\begin{document}
+
+\pagenumbering{roman}
+
+\input{frontmatter/title_page}
+\input{frontmatter/certificate}
+\input{frontmatter/declaration}
+\input{frontmatter/acknowledgement}
+\input{frontmatter/abstract}
+
+\tableofcontents
+\clearpage
+\listoffigures
+\clearpage
+\listoftables
+\clearpage
+
+\input{frontmatter/abbreviations}
+\input{frontmatter/symbols}
+
+\clearpage
+\pagenumbering{arabic}
+
+\input{chapters/01_introduction}
+\input{chapters/02_literature_review}
+\input{chapters/03_requirements_analysis}
+\input{chapters/04_system_architecture}
+\input{chapters/05_methodology}
+\input{chapters/06_implementation}
+\input{chapters/07_results_testing}
+\input{chapters/08_discussion}
+\input{chapters/09_limitations_future_scope}
+\input{chapters/10_conclusion}
+
+\clearpage
+\printbibliography[heading=bibintoc,title={References}]
+
+\appendix
+\input{appendices/appendix_api}
+\input{appendices/appendix_workflow}
+\input{appendices/appendix_additional_results}
+
+\end{document}

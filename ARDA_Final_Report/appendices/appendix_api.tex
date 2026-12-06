@@ -1,0 +1,28 @@
+\chapter{FastAPI REST Endpoints}
+\label{app:api}
+
+Table~\ref{tab:api_endpoints} documents the REST endpoints implemented in \texttt{backend/app/main.py}.
+
+\begin{longtable}{@{}p{1.6cm}p{5.0cm}X@{}}
+\caption{Implemented ARDA FastAPI Endpoints} \label{tab:api_endpoints} \\
+\toprule
+\textbf{Method} & \textbf{Path} & \textbf{Description} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Method} & \textbf{Path} & \textbf{Description} \\
+\midrule
+\endhead
+\texttt{GET} & \texttt{/} & Basic service metadata and links. \\
+\texttt{GET} & \texttt{/api/health} & Liveness and configuration health check. \\
+\texttt{GET} & \texttt{/api/status} & System configuration and active run count. \\
+\texttt{GET} & \texttt{/api/graph} & LangGraph node and edge topology. \\
+\texttt{GET} & \texttt{/api/research} & List runs from memory and SQLite. \\
+\texttt{POST} & \texttt{/api/research} & Start Quick or Deep Research (sync or \texttt{run\_async=true}). \\
+\texttt{GET} & \texttt{/api/research/\{run\_id\}} & Retrieve full serialized \texttt{ResearchState}. \\
+\texttt{GET} & \texttt{/api/research/\{run\_id\}/status} & Poll live progress, counts, and \texttt{progress\_log}. \\
+\texttt{GET} & \texttt{/api/research/\{run\_id\}/pdf} & Download generated A4 academic PDF. \\
+\texttt{GET} & \texttt{/api/research/\{run\_id\}/summary} & Compact summary of a research run. \\
+\texttt{DELETE} & \texttt{/api/research/\{run\_id\}} & Delete run from memory and SQLite. \\
+\bottomrule
+\end{longtable}

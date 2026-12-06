@@ -1,0 +1,82 @@
+\chapter{Requirements Analysis}
+\label{ch:requirements}
+
+\section{Functional Requirements}
+Based on the implemented ARDA system, the functional requirements are defined as follows:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{FR1 — Research Query Input:} The system shall accept a research topic or question along with optional domain, objective, timeline, constraints, and regional focus (defaulting to India).
+    \item \textbf{FR2 — Dual Execution Modes:} The system shall provide a fast \textit{Quick Search} mode (default in the UI) and a multi-stage \textit{Deep Research} mode selectable via a toggle.
+    \item \textbf{FR3 — Dynamic Research Planning:} In Deep Research mode, the system shall analyze the topic and generate 8--15 targeted academic and regional search queries via Gemini.
+    \item \textbf{FR4 — Multi-Provider Literature Retrieval:} The system shall query OpenAlex, arXiv, Semantic Scholar, and Crossref, preserve real metadata (title, authors, year, venue, DOI, URL, PDF URL, citation count), and deduplicate/rank results.
+    \item \textbf{FR5 — Central Citation Registry:} The system shall assign stable source identifiers (\texttt{paper\_001}) and numeric citation indices (\texttt{[1]}) to every selected paper.
+    \item \textbf{FR6 — Structured Evidence & Landscape Synthesis:} The system shall extract structured evidence from retrieved abstracts and synthesize existing, global, and India-specific research landscapes (explicitly reporting insufficient regional evidence when applicable).
+    \item \textbf{FR7 — Gap Identification, Candidate Generation & Ranking:} The system shall derive evidence-backed research gaps, propose candidate research directions, rank them transparently using heuristic ARDA decision scores, and formulate a research question/hypothesis.
+    \item \textbf{FR8 — Conditional Validation:} The system shall execute guarded Python experiments only when a suitable dataset and non-synthetic protocol exist, and otherwise generate a proposed validation methodology.
+    \item \textbf{FR9 — Report Generation & Academic PDF Export:} The system shall compile a structured Markdown report with programmatic references and export an A4 academic PDF via ReportLab.
+    \item \textbf{FR10 — Run Persistence & Live Progress:} The system shall persist runs in SQLite and expose real-time execution status and source links in the frontend.
+\end{enumerate}
+
+\section{Non-Functional Requirements}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Reliability & Fault Tolerance:} Failure or rate-limiting (HTTP 429) of an individual literature provider (such as Semantic Scholar) or transient Gemini 503 errors must not crash the workflow when fallback providers or bounded retries succeed.
+    \item \textbf{Traceability & Anti-Hallucination:} Every major synthesized claim must reference retrieved source IDs, missing DOIs must be marked unavailable rather than fabricated, and synthetic metrics must never be presented as real experimental results.
+    \item \textbf{Modularity:} Agents, RAG components, literature tools, and PDF rendering must remain decoupled behind the shared \texttt{ResearchState} contract.
+    \item \textbf{Safety:} Any Python code generated for computational validation must pass AST validation (blocking dangerous imports/calls) and execute within a bounded subprocess timeout.
+    \item \textbf{Usability:} The web interface must remain minimalistic, clearly separate Quick Search from Deep Research, and allow one-click opening of source URLs/PDFs.
+\end{itemize}
+
+\section{User Roles}
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Student / Academic Researcher:} Submits topics, inspects retrieved papers and evidence, reviews candidate directions, and downloads Markdown/PDF reports.
+    \item \textbf{Project Evaluator / Reviewer:} Inspects citation traceability, verifies real external references, reviews heuristic ranking rationales, and checks system limitations.
+\end{itemize}
+
+\section{Use Cases}
+Table~\ref{tab:use_cases} summarizes the primary system use cases implemented in ARDA.
+
+\begin{table}[H]
+\centering
+\caption{Primary System Use Cases in ARDA}
+\label{tab:use_cases}
+\begin{tabularx}{\textwidth}{@{}p{2.2cm}p{3.6cm}X@{}}
+\toprule
+\textbf{ID} & \textbf{Use Case} & \textbf{Description} \\
+\midrule
+UC-01 & Quick Literature Search & User submits a topic with Deep Research OFF; ARDA retrieves, deduplicates, and displays real papers with source links. \\
+UC-02 & Deep Research Run & User enables Deep Research; ARDA executes planning, multi-query retrieval, landscape mapping, gap/candidate ranking, validation, and PDF export. \\
+UC-03 & Inspect Source Paper & User clicks \textit{View} on any retrieved paper to open its PDF, OpenAlex, arXiv, or DOI URL in a new tab. \\
+UC-04 & Download Academic PDF & User downloads the ReportLab-rendered A4 PDF from the Report tab or via \texttt{GET /api/research/\{run\_id\}/pdf}. \\
+UC-05 & Resume Persisted Run & User or API client retrieves a previously completed run from SQLite even after backend restart. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{System Constraints}
+\begin{itemize}[leftmargin=2em]
+    \item Requires outbound HTTPS access to OpenAlex, arXiv, Crossref, Semantic Scholar, and Google Gemini APIs.
+    \item Requires a valid \texttt{GOOGLE\_API\_KEY} in \texttt{.env} for Gemini reasoning and embedding calls.
+    \item Local experiment execution is restricted to self-contained Python scripts using safe scientific libraries within \texttt{EXPERIMENT\_TIMEOUT} (default 300~s).
+\end{itemize}
+
+\section{Software and Hardware Requirements}
+Table~\ref{tab:sw_hw_req} lists the software and hardware environment verified for ARDA.
+
+\begin{table}[H]
+\centering
+\caption{Software and Hardware Requirements}
+\label{tab:sw_hw_req}
+\begin{tabularx}{\textwidth}{@{}p{3.8cm}X@{}}
+\toprule
+\textbf{Category} & \textbf{Specification} \\
+\midrule
+Operating System & Windows 10/11, Linux, or macOS \\
+Runtime & Python 3.10+ (verified on Python 3.13.7 in \texttt{.venv}) \\
+Backend Frameworks & FastAPI, Uvicorn, Pydantic, LangGraph, LangChain \\
+LLM & Google Gemini API (\texttt{gemini-flash-latest}, fallback \texttt{gemini-2.5-flash-lite}) \\
+Vector Store \& PDF & ChromaDB, \texttt{gemini-embedding-001}, ReportLab 5.1.3 \\
+Persistence & SQLite 3 (\texttt{data/arda\_runs.db}) \\
+Frontend & HTML5, CSS3, Vanilla JavaScript (ES6+), modern browser \\
+Hardware (Minimum) & Dual-core CPU, 8~GB RAM, 2~GB free disk space, broadband internet \\
+\bottomrule
+\end{tabularx}
+\end{table}

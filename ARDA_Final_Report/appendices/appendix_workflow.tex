@@ -1,0 +1,14 @@
+\chapter{LangGraph Workflow and Agent Definitions}
+\label{app:workflow}
+
+The LangGraph state machine in \texttt{backend/app/graph.py} defines seven agent nodes and one conditional refinement router:
+\begin{enumerate}[leftmargin=2em]
+    \item \texttt{research} $\rightarrow$ \texttt{research\_agent\_node}
+    \item \texttt{analysis} $\rightarrow$ \texttt{analysis\_agent\_node}
+    \item \texttt{gap\_identification} $\rightarrow$ \texttt{gap\_agent\_node}
+    \item \texttt{hypothesis} $\rightarrow$ \texttt{hypothesis\_agent\_node}
+    \item \texttt{experiment} $\rightarrow$ \texttt{experiment\_agent\_node}
+    \item \texttt{evaluation} $\rightarrow$ \texttt{evaluation\_agent\_node}
+    \item \texttt{report} $\rightarrow$ \texttt{report\_agent\_node}
+\end{enumerate}
+Conditional routing (\texttt{route\_after\_evaluation}) checks \texttt{status == "failed"}, \texttt{iteration >= max\_iterations}, and \texttt{refinement\_required}, routing either back to \texttt{hypothesis} or forward to \texttt{report}.

@@ -1,0 +1,8 @@
+\chapter{Conclusion}
+\label{ch:conclusion}
+
+This report presented the design, implementation, and evaluation of \textbf{ARDA (Autonomous Research \& Development Agent)}, a generalized framework for evidence-driven research orchestration. Addressing the limitations of standalone LLM prompting, ARDA coordinates a seven-agent LangGraph workflow backed by FastAPI, ChromaDB RAG, Google Gemini, SQLite persistence, and ReportLab A4 PDF generation.
+
+Through its dual-mode interface, ARDA supports both rapid \textit{Quick Search} discovery and multi-stage \textit{Deep Research} spanning dynamic query planning, four-provider literature retrieval (OpenAlex, arXiv, Semantic Scholar, and Crossref), central citation registration, structured evidence extraction, global and India-specific landscape comparison, evidence-backed gap identification, transparent heuristic candidate ranking, and conditional validation.
+
+Verification tests confirmed API connectivity, Semantic Scholar HTTP 429 fast-fail resilience, zero simulated-data leakage, SQLite persistence, and end-to-end academic PDF generation across biomedical (\textit{Tumor}, \textit{Chronic Kidney Disease}) and energy/engineering (\textit{EV Batteries}, \textit{Solar Energy}) test cases. While external API rate limits, abstract-level coverage, and heuristic scoring remain active limitations, ARDA establishes a reproducible, citation-traceable foundation for AI-assisted academic research orchestration.
