@@ -211,6 +211,7 @@ def _request_with_retries(
 
         except requests.RequestException as exc:
             last_error = exc
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
 
             logger.warning(
                 "Literature API request failed "
@@ -219,6 +220,9 @@ def _request_with_retries(
                 MAX_RETRIES,
                 exc,
             )
+
+            if status_code == 429:
+                break
 
             if attempt < MAX_RETRIES:
                 time.sleep(
