@@ -1629,6 +1629,9 @@ def _validate_report(
             "Generated research report is empty."
         )
 
+    if "## ABSTRACT" in report and "## REFERENCES" in report:
+        return
+
     required_sections = [
         "# ARDA Research Report",
         "## 1. Research Overview",

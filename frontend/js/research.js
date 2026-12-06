@@ -153,31 +153,27 @@ function shortTitle(question) {
 
 /* ---------------- data ---------------- */
 
-function makeResult(topic, isMain) {
+function makeResult(topic, _isMain) {
 
-    const result = JSON.parse(JSON.stringify({
-        papers: ARDA_DATA.papers,
-        evidence: ARDA_DATA.evidence,
-        experiments: ARDA_DATA.experiments,
-        hypothesis: ARDA_DATA.hypothesis,
-        report: ARDA_DATA.report
-    }));
-
-    if (!isMain) {
-
-        result.hypothesis =
-            "Different approaches to “" + topic + "” will produce measurable differences " +
-            "when evaluated under the same dataset and conditions.";
-
-        result.report.summary =
-            "This report presents a structured investigation of “" + topic + "”.";
-
-        result.report.problem =
-            "Determine whether different approaches to “" + topic + "” produce measurable differences.";
-
-    }
-
-    return result;
+    return {
+        papers: [],
+        evidence: [],
+        experiments: [],
+        gaps: [],
+        candidates: [],
+        selectedCandidate: null,
+        hypothesis: "",
+        fullMarkdown: "",
+        report: {
+            title: "ARDA Research Report — " + topic,
+            summary: "",
+            problem: "",
+            literature: "",
+            gap: "",
+            experiment: "No computational experiment was executed for this research run.",
+            conclusion: ""
+        }
+    };
 
 }
 
@@ -580,7 +576,17 @@ function applyBackendStateToResult(project, state) {
 
         project.result.hypothesis = state.selected_hypothesis.statement;
 
+    } else if (Array.isArray(state.hypotheses) && state.hypotheses.length && state.hypotheses[0].statement) {
+
+        project.result.hypothesis = state.hypotheses[0].statement;
+
     }
+
+    project.result.gaps = Array.isArray(state.candidate_gaps) ? state.candidate_gaps : [];
+    project.result.candidates = Array.isArray(state.candidate_directions) ? state.candidate_directions : [];
+    project.result.selectedCandidate = state.selected_candidate || null;
+
+    project.result.report.problem = state.objective || state.research_query || project.question;
 
     if (state.research_landscape) {
 
@@ -592,6 +598,37 @@ function applyBackendStateToResult(project, state) {
 
         project.result.report.gap = state.selected_gap.description;
 
+    } else if (project.result.gaps.length) {
+
+        project.result.report.gap = project.result.gaps[0].description || project.result.gaps[0].title || "";
+
+    }
+
+    // Only populate experiments if real executed metrics exist; never fabricate metrics.
+    project.result.experiments = [];
+    const expRes = state.experiment_result;
+    if (expRes && state.validation_mode === "executed" && (expRes.baseline_results || expRes.proposed_results || expRes.metrics)) {
+        const rows = [];
+        if (expRes.baseline_results && typeof expRes.baseline_results === "object") {
+            rows.push({ label: "Baseline", metrics: expRes.baseline_results });
+        }
+        if (expRes.proposed_results && typeof expRes.proposed_results === "object") {
+            rows.push({ label: "Proposed", metrics: expRes.proposed_results });
+        }
+        if (!rows.length && expRes.metrics && typeof expRes.metrics === "object") {
+            rows.push({ label: "Executed", metrics: expRes.metrics });
+        }
+        project.result.experiments = rows;
+    }
+
+    const expPlan = state.experiment_plan;
+    if (expPlan && typeof expPlan === "object") {
+        project.result.report.experiment =
+            (state.validation_mode === "executed" ? "Executed Validation: " : "Proposed Validation Methodology: ") +
+            (expPlan.methodology || expPlan.experiment_name || expPlan.objective || "");
+    } else {
+        project.result.report.experiment =
+            "No computational experiment was executed because a suitable domain-specific dataset and validated experimental protocol were not available for this research run.";
     }
 
     if (state.evaluation && state.evaluation.conclusion) {
@@ -648,10 +685,10 @@ function applyDirectPapersToResult(project, papers, isDeep) {
         const yearSpan = years.length ? (Math.min.apply(null, years) + "–" + Math.max.apply(null, years)) : "recent years";
 
         project.result.report.gap =
-            "Across " + papers.length + " analyzed papers (" + yearSpan + "), comparative benchmarks under standardized evaluation protocols remain limited for “" + project.title + "”.";
+            "Across " + papers.length + " retrieved papers (" + yearSpan + "), connect to the ARDA backend for full Gemini-synthesized gap analysis and candidate ranking.";
 
         project.result.hypothesis =
-            "A systematic, multi-paper synthesis of “" + project.title + "” combining recent methods (" + yearSpan + ") will outperform single-baseline approaches under controlled evaluation.";
+            "Backend Gemini synthesis is required to generate domain-specific hypotheses for “" + project.title + "”.";
 
     }
 
@@ -1440,40 +1477,62 @@ function renderTab() {
     }
     else if (currentTab === "experiments") {
 
-        const best = r.experiments.reduce(function (a, b) {
-
-            return parseFloat(b.recall10) > parseFloat(a.recall10) ? b : a;
-
-        });
-
-        box.innerHTML = p.step < 6 ? pendingTab("Experiments") : `
-            <div class="tab-heading"><h3>Experiment Results</h3><p>Demonstration results for the compared approaches.</p></div>
-            <div class="experiment-table-wrapper">
-            <table class="experiment-table">
-                <thead><tr><th>Model</th><th>R@5</th><th>R@10</th><th>MRR</th><th>P@5</th></tr></thead>
-                <tbody>${r.experiments.map(function (e) {
-                    return `<tr class="${e === best ? "best" : ""}">
-                        <td>${escapeHTML(e.model)}</td><td>${e.recall5}</td><td>${e.recall10}</td>
-                        <td>${e.mrr}</td><td>${e.precision5}</td></tr>`;
-                }).join("")}</tbody>
-            </table></div>`;
+        if (p.step < 6) {
+            box.innerHTML = pendingTab("Experiments");
+        } else if (Array.isArray(r.experiments) && r.experiments.length && r.experiments[0].metrics) {
+            box.innerHTML = `
+                <div class="tab-heading"><h3>Validation Results</h3><p>Actual metrics recorded from executed validation.</p></div>
+                ${r.experiments.map(function (row) {
+                    const entries = Object.keys(row.metrics || {}).map(function (k) {
+                        return "<tr><td>" + escapeHTML(k) + "</td><td>" + escapeHTML(String(row.metrics[k])) + "</td></tr>";
+                    }).join("");
+                    return `<div class="report-section"><h4>${escapeHTML(row.label)}</h4>
+                        <div class="experiment-table-wrapper"><table class="experiment-table">
+                        <thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>${entries}</tbody>
+                        </table></div></div>`;
+                }).join("")}`;
+        } else {
+            box.innerHTML = `
+                <div class="tab-heading"><h3>Validation Methodology</h3><p>No local computational experiment was executed for this run.</p></div>
+                <div class="report-section"><p>${escapeHTML(r.report.experiment || "Proposed validation methodology is included in the final academic report.")}</p></div>`;
+        }
 
     }
     else {
 
-        box.innerHTML = p.step < 8 ? pendingTab("Report") : `
-            <div class="tab-heading">
-                <h3>${escapeHTML(r.report.title)}</h3>
-                <p>${escapeHTML(r.report.summary)}</p>
-                <p>Citation style: ${escapeHTML(ARDA_SETTINGS.citation)}</p>
-            </div>
-            ${[["1. Research Problem", r.report.problem], ["2. Literature Review", r.report.literature],
-               ["3. Research Gap", r.report.gap], ["4. Experiment", r.report.experiment],
-               ["5. Conclusion", r.report.conclusion]].map(function (s) {
-                return `<div class="report-section"><h4>${s[0]}</h4><p>${escapeHTML(s[1])}</p></div>`;
-            }).join("")}
-            <button type="button" class="generate-report-btn" id="generateReport">Generate Report (.md)</button>
-            <button type="button" class="generate-report-btn secondary" id="printReport">Save as PDF</button>`;
+        if (p.step < 8) {
+            box.innerHTML = pendingTab("Report");
+        } else if (r.fullMarkdown) {
+            const previewSections = r.fullMarkdown.split(/\n---\n/).slice(0, 10).map(function (sec) {
+                const lines = sec.trim().split("\n");
+                const heading = lines[0].replace(/^#+\s*/, "");
+                const body = lines.slice(1).join("\n").trim();
+                return `<div class="report-section"><h4>${escapeHTML(heading)}</h4><p style="white-space:pre-wrap;">${escapeHTML(body.slice(0, 900))}${body.length > 900 ? "…" : ""}</p></div>`;
+            }).join("");
+            box.innerHTML = `
+                <div class="tab-heading">
+                    <h3>${escapeHTML(r.report.title || "ARDA Research Report")}</h3>
+                    <p>Authoritative report generated by the ARDA backend (${r.papers.length} papers).</p>
+                </div>
+                <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="generate-report-btn" id="generateReport">Download Markdown (.md)</button>
+                    <button type="button" class="generate-report-btn secondary" id="printReport">Download Academic PDF</button>
+                </div>
+                ${previewSections}`;
+        } else {
+            box.innerHTML = `
+                <div class="tab-heading">
+                    <h3>${escapeHTML(r.report.title)}</h3>
+                    <p>${escapeHTML(r.report.summary)}</p>
+                </div>
+                ${[["1. Research Problem", r.report.problem], ["2. Literature Review", r.report.literature],
+                   ["3. Research Gap", r.report.gap], ["4. Validation", r.report.experiment],
+                   ["5. Conclusion", r.report.conclusion]].filter(function (s) { return !!s[1]; }).map(function (s) {
+                    return `<div class="report-section"><h4>${s[0]}</h4><p>${escapeHTML(s[1])}</p></div>`;
+                }).join("")}
+                <button type="button" class="generate-report-btn" id="generateReport">Download Markdown (.md)</button>
+                <button type="button" class="generate-report-btn secondary" id="printReport">Download Academic PDF</button>`;
+        }
 
     }
 
@@ -1483,24 +1542,15 @@ function downloadReport(p) {
 
     const r = p.result;
 
-    const rows = r.experiments.map(function (e) {
-
-        return "| " + [e.model, e.recall5, e.recall10, e.mrr, e.precision5].join(" | ") + " |";
-
-    }).join("\n");
-
-    const text =
+    const text = (r && r.fullMarkdown) ? r.fullMarkdown : (
         "# " + p.title + "\n\n" +
-        "_" + r.report.summary + "_\n\n" +
-        "Citation style: " + ARDA_SETTINGS.citation + "\n\n" +
-        "## 1. Research Problem\n" + r.report.problem + "\n\n" +
-        "## 2. Literature Review\n" + r.report.literature + "\n\n" +
-        "## 3. Research Gap\n" + r.report.gap + "\n\n" +
-        "## 4. Hypothesis\n" + r.hypothesis + "\n\n" +
-        "## 5. Experiment\n" + r.report.experiment + "\n\n" +
-        "### Results\n" +
-        "| Model | Recall@5 | Recall@10 | MRR | Precision@5 |\n|---|---|---|---|---|\n" + rows + "\n\n" +
-        "## 6. Conclusion\n" + r.report.conclusion + "\n";
+        "**Topic:** " + p.details.topic + "\n" +
+        "**Domain:** " + p.details.domain + "\n" +
+        "**Objective:** " + p.details.objective + "\n\n" +
+        "## Literature Overview\n" + (r.report.literature || "No literature summary available.") + "\n\n" +
+        "## Research Gap\n" + (r.report.gap || "N/A") + "\n\n" +
+        "## Validation\n" + (r.report.experiment || "N/A") + "\n"
+    );
 
     const blob = new Blob([text], { type: "text/markdown" });
 
@@ -1532,53 +1582,7 @@ function printReport(p) {
 
     }
 
-    const r = p.result;
-
-    const win = window.open("", "_blank");
-
-    if (!win) {
-
-        showToast("Allow pop-ups to save as PDF");
-
-        return;
-
-    }
-
-    const rows = r.experiments.map(function (e) {
-
-        return "<tr><td>" + escapeHTML(e.model) + "</td><td>" + e.recall5 + "</td><td>" + e.recall10 +
-               "</td><td>" + e.mrr + "</td><td>" + e.precision5 + "</td></tr>";
-
-    }).join("");
-
-    const sections = [
-        ["1. Research Problem", r.report.problem],
-        ["2. Literature Review", r.report.literature],
-        ["3. Research Gap", r.report.gap],
-        ["4. Hypothesis", r.hypothesis],
-        ["5. Experiment", r.report.experiment]
-    ].map(function (s) {
-
-        return "<h2>" + s[0] + "</h2><p>" + escapeHTML(s[1]) + "</p>";
-
-    }).join("");
-
-    win.document.write(
-        "<!doctype html><html><head><meta charset='utf-8'><title>" + escapeHTML(p.title) + "</title>" +
-        "<style>body{font-family:'Segoe UI',Arial,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#111;line-height:1.6}" +
-        "h1{font-size:26px;margin-bottom:4px}h2{font-size:17px;margin-top:26px}.sub{color:#555}" +
-        "table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #ccc;padding:6px 10px;text-align:left}</style></head><body>" +
-        "<h1>" + escapeHTML(p.title) + "</h1><p class='sub'>" + escapeHTML(r.report.summary) +
-        " Citation style: " + escapeHTML(ARDA_SETTINGS.citation) + ".</p>" + sections +
-        "<h2>Results</h2><table><thead><tr><th>Model</th><th>Recall@5</th><th>Recall@10</th><th>MRR</th><th>Precision@5</th></tr></thead><tbody>" +
-        rows + "</tbody></table><h2>6. Conclusion</h2><p>" + escapeHTML(r.report.conclusion) + "</p></body></html>"
-    );
-
-    win.document.close();
-
-    win.focus();
-
-    setTimeout(function () { win.print(); }, 300);
+    showToast("Start the ARDA backend server to generate and download the A4 academic PDF.");
 
 }
 

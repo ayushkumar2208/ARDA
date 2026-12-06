@@ -1009,7 +1009,20 @@ def run_experiment_agent(
         # --------------------------------------------------------------
 
         has_code = bool(_clean_text(plan.get("code")))
-        if ENABLE_EXPERIMENT_EXECUTION and has_code:
+        dataset_desc = _clean_text(plan.get("dataset")).lower()
+        code_text = _clean_text(plan.get("code")).lower()
+        uses_synthetic_placeholder = any(
+            tok in dataset_desc or tok in code_text
+            for tok in ("synthetic", "dummy", "mock", "make_classification", "random.rand", "np.random")
+        )
+        from app.config import RAW_DATA_DIR, PROCESSED_DATA_DIR
+        has_local_dataset = any(
+            p.is_file() and p.name != ".gitkeep"
+            for d in (RAW_DATA_DIR, PROCESSED_DATA_DIR)
+            if d.exists()
+            for p in d.iterdir()
+        )
+        if ENABLE_EXPERIMENT_EXECUTION and has_code and (has_local_dataset or not uses_synthetic_placeholder):
             try:
                 result = execute_experiment(plan)
                 _store_experiment_result(state=state, result=result)

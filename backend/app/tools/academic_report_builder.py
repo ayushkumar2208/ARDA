@@ -531,9 +531,22 @@ def build_comprehensive_academic_report(state: dict[str, Any]) -> str:
     # ------------------------------------------------------------
     # APPENDIX
     # ------------------------------------------------------------
+    corpus_rows = [
+        "| # | Title | Year | Provider | DOI |",
+        "|---|---|---|---|---|",
+    ]
+    for entry in registry:
+        num = entry.get("citation_number", "")
+        t = _clean(entry.get("title"))[:65].replace("|", "/")
+        y = entry.get("year") or "n.d."
+        prov = _clean(entry.get("provider"))
+        doi_val = _clean(entry.get("doi")) or "DOI unavailable"
+        corpus_rows.append(f"| [{num}] | {t} | {y} | {prov} | {doi_val} |")
+
     app_lines = [
         f"### Appendix A: Search Queries ({len(queries_used)})\n" + "\n".join(f"- `{q}`" for q in queries_used),
-        f"### Appendix B: Execution Summary\n- Run ID: `{run_id}`\n- Agents Completed: {', '.join(state.get('completed_agents') or [])}\n- Iterations: {state.get('iteration', 0)}",
+        "### Appendix B: Complete Selected Paper Registry\n" + "\n".join(corpus_rows),
+        f"### Appendix C: Execution Summary\n- Run ID: `{run_id}`\n- Agents Completed: {', '.join(state.get('completed_agents') or [])}\n- Iterations: {state.get('iteration', 0)}\n- Validation Mode: `{validation_mode}`",
     ]
     sections.append("## APPENDIX\n\n" + "\n\n".join(app_lines))
 

@@ -56,24 +56,18 @@ const ARDA_DATA = {
         }
     ],
 
-    experiments: [
-        { model: "OpenAI Embedding", recall5: "0.72", recall10: "0.81", mrr: "0.66", precision5: "0.68" },
-        { model: "Sentence-BERT",    recall5: "0.69", recall10: "0.78", mrr: "0.63", precision5: "0.64" },
-        { model: "BGE",              recall5: "0.82", recall10: "0.89", mrr: "0.76", precision5: "0.78" },
-        { model: "E5",               recall5: "0.80", recall10: "0.87", mrr: "0.73", precision5: "0.76" }
-    ],
+    experiments: [],
 
-    hypothesis:
-        "Different embedding models will produce measurable differences in RAG retrieval performance when evaluated under the same dataset and retrieval conditions.",
+    hypothesis: "",
 
     report: {
         title: "Final Research Report",
-        summary: "This report presents a structured investigation of embedding models and their effect on RAG retrieval performance.",
-        problem: "Determine whether different embedding models produce measurable differences in retrieval performance.",
-        literature: "Relevant literature on Retrieval Augmented Generation, semantic retrieval, and embedding models was reviewed.",
-        gap: "A controlled comparison of multiple embedding models under consistent retrieval conditions can provide useful experimental evidence.",
-        experiment: "Multiple embedding models are evaluated using the same dataset, queries, retrieval configuration, and evaluation metrics.",
-        conclusion: "The frontend currently displays simulated experimental results. Real results will be supplied by the ARDA backend."
+        summary: "Run a research query with the ARDA backend to generate an evidence-grounded report.",
+        problem: "",
+        literature: "",
+        gap: "",
+        experiment: "Proposed validation methodology will be generated when applicable.",
+        conclusion: ""
     }
 
 };

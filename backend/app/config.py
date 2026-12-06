@@ -95,7 +95,7 @@ LLM_PROVIDER = os.getenv(
 
 LLM_MODEL = os.getenv(
     "LLM_MODEL",
-    "gemini-2.5-flash",
+    "gemini-flash-latest",
 )
 
 GOOGLE_API_KEY = os.getenv(
