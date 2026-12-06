@@ -1,87 +1,116 @@
 # ARDA — Autonomous Research & Development Agent
 
-**An evidence-driven research orchestration framework that transforms a research topic into scholarly retrieval, evidence synthesis, research-gap analysis, candidate research directions, validation planning, and citation-backed academic reporting.**
-
-Google Gemini provides the language reasoning and synthesis layer inside ARDA, while ARDA contributes the orchestration architecture around the model: dynamic research planning, multi-provider academic retrieval, Retrieval-Augmented Generation (RAG), shared typed state, central citation traceability, conditional validation, SQLite persistence, and academic PDF export.
+**A generalized, evidence-driven research orchestration framework that transforms a research topic into multi-provider scholarly retrieval, structured evidence synthesis, global and regional landscape mapping, clustered research-gap discovery, ranked candidate directions, conditional validation, and citation-backed A4 academic PDF reporting.**
 
 ---
 
-## Key Features
+## Overview
 
-- **Dual Research Modes:** Fast **Quick Search** (default) for rapid paper discovery and synthesis, and multi-stage **Deep Research** for full autonomous investigation.
-- **Multi-Provider Academic Retrieval:** Queries **OpenAlex**, **arXiv**, **Semantic Scholar** (with HTTP 429 fast-fail handling), and **Crossref**, followed by DOI/title deduplication, metadata merging, timeline filtering, and relevance ranking.
-- **Dynamic Research Planning:** In Deep Research mode, Gemini classifies the inquiry and generates 8–12 topic-specific academic queries plus 2–3 regional queries.
-- **Structured Evidence Extraction & RAG:** Extracts per-paper methodology, findings, and limitations using safe sentence/XML sanitation, alongside ChromaDB vector retrieval (`gemini-embedding-001`).
-- **Research Landscape & Regional Comparison:** Synthesizes existing research, global research trends, and **India-specific** literature (explicitly disclosing insufficient regional evidence rather than fabricating findings).
-- **Clustered Gap Discovery & Candidate Ranking:** Produces 3–5 evidence-backed research gaps with calibrated evidence-support confidence (`0.45–0.92`), proposes candidate directions, and ranks them with transparent heuristic ARDA priority scores.
-- **Conditional Validation:** Executes AST-guarded Python experiments only when a suitable local dataset and non-synthetic protocol exist; otherwise generates a **Proposed Validation Methodology** without fabricating metrics.
-- **Central Citation Registry & Academic PDF:** Maps every retrieved work (`paper_001` → `[1]`), constructs References programmatically from provider metadata, and exports A4 academic PDFs via **ReportLab**.
-- **Persistence & Live Progress:** Persists runs in **SQLite** (`data/arda_runs.db`) and streams live execution progress to the minimalistic web frontend.
+Standalone Large Language Model (LLM) prompting treats academic research as single-turn text generation, which frequently leads to unverified claims, fabricated citations, and shallow summaries. **ARDA** addresses this by wrapping Google Gemini inside a structured, stateful orchestration layer built on **FastAPI** and **LangGraph**. Gemini serves as the reasoning and synthesis engine, while ARDA manages external academic retrieval, Retrieval-Augmented Generation (RAG), shared typed state, programmatic citation traceability, persistence, and PDF compilation.
+
+### Why ARDA Instead of Prompting an LLM Directly?
+- **Live Bibliographic Grounding:** Queries four scholarly APIs (**OpenAlex**, **arXiv**, **Semantic Scholar**, and **Crossref**) in real time instead of relying on static model memory.
+- **Zero Fabricated References:** Every retrieved paper is registered in a **Central Citation Registry** (`paper_001` → `[1]`) with real metadata (title, authors, year, venue, DOI, URL, PDF URL). Missing DOIs are explicitly marked `"DOI unavailable"`.
+- **Stateful Seven-Agent Orchestration:** Decomposes research into dedicated stages (planning, retrieval, analysis, gap discovery, hypothesis formulation, validation, evaluation, and reporting) connected by a LangGraph state machine with bounded refinement.
+- **Conditional Validation Integrity:** Executes AST-guarded Python experiments only when a suitable local dataset and non-synthetic protocol exist; otherwise generates a **Proposed Validation Methodology** without fabricating metrics.
 
 ---
 
-## Architecture & Seven-Agent Workflow
+## Core Capabilities
+
+- **Dual Execution Modes:**
+  - **Quick Search (Default):** Fast single-query retrieval across all four providers, early XML/JATS text sanitization, thematic cross-paper synthesis, clustered gaps, and a concise report/PDF.
+  - **Deep Research (Toggle ON):** Multi-stage investigation with Gemini query planning (8–12 domain queries + 2–3 regional queries), staged corpus funnel, batched structured evidence extraction, Existing/Global/India landscape analysis, candidate direction generation, transparent heuristic ranking, hypothesis generation, and a comprehensive multi-section academic PDF.
+- **Regional Comparative Analysis:** Evaluates India-specific literature alongside global research and explicitly discloses `"Insufficient India-specific evidence was retrieved to support a reliable conclusion"` when fewer than two regional papers are found.
+- **Report Quality & Synthesis Safeguards:** Early JATS/XML/HTML stripping (`text_sanitizer.py`), decimal- and abbreviation-safe sentence splitting (preserving values like `0.7983` and `U.S.`), word-boundary domain method extraction, false-positive limitation filtering, and calibrated Evidence Support Confidence (`0.45–0.92`).
+- **Persistence & Live Progress:** Persists runs in **SQLite** (`data/arda_runs.db`) across server restarts and streams live stage-by-stage progress to the web UI via `/api/research/{run_id}/status`.
+
+---
+
+## System Architecture & Workflow
 
 ```text
-Research Topic
-      ↓
-Research Planning (Research Agent)
-      ↓
-Multi-Provider Literature Retrieval (OpenAlex, arXiv, Semantic Scholar, Crossref)
-      ↓
-Evidence Extraction / RAG (Analysis Agent + ChromaDB)
-      ↓
-Research Landscape Analysis (Existing, Global, India vs. Global)
-      ↓
-Research Gap Discovery & Candidate Ranking (Gap Agent)
-      ↓
-Hypothesis / Research Question (Hypothesis Agent)
-      ↓
-Conditional Validation (Experiment Agent — AST-Guarded or Proposed)
-      ↓
-Evaluation & Bounded Refinement (Evaluation Agent)
-      ↓
-Citation-Backed Academic Report & A4 PDF (Report Agent + ReportLab)
+User / Web Frontend (HTML, CSS, Vanilla JS)
+        │  POST /api/research (mode: quick | deep, run_async: true)
+        ▼
+FastAPI Backend (backend/app/main.py) ──► SQLite Persistence (data/arda_runs.db)
+        │
+        ▼
+LangGraph Orchestrator (backend/app/graph.py) + Typed ResearchState
+        │
+        ├──► 1. Research Agent ──► Gemini Planning + OpenAlex / arXiv / Semantic Scholar / Crossref
+        │                          └──► Deduplication, Ranking & Central Citation Registry
+        ├──► 2. Analysis Agent ──► Sanitized Structured Evidence + Thematic Synthesis
+        │                          └──► Existing, Global & India-Specific Landscapes
+        ├──► 3. Gap Agent      ──► Clustered Evidence-Backed Gaps + 3–5 Ranked Candidates
+        ├──► 4. Hypothesis Agent ► ChromaDB RAG + Research Question / Hypothesis
+        ├──► 5. Experiment Agent ► Conditional AST-Guarded Execution OR Proposed Validation
+        ├──► 6. Evaluation Agent ► Metric / Evidence Evaluation + Bounded Refinement Loop
+        └──► 7. Report Agent   ──► Citation-Backed Markdown + ReportLab A4 Academic PDF
 ```
 
-*Note: **Quick Search** executes a lighter path (single-query multi-provider retrieval, sanitized structured evidence, thematic synthesis, clustered gaps, and compact report/PDF) without running deep multi-query planning or experiment execution.*
+### The Seven Agents
 
-| # | Agent | Responsibility |
-|---:|---|---|
-| 1 | **Research Agent** | Plans queries, searches all 4 academic providers, runs regional fallback, and builds the central citation registry. |
-| 2 | **Analysis Agent** | Sanitizes abstracts, extracts structured evidence, synthesizes cross-paper themes, and maps global/India landscapes. |
-| 3 | **Gap Agent** | Clusters evidence-backed gaps, computes heuristic confidence, generates 3–5 candidate directions, and ranks them. |
-| 4 | **Hypothesis Agent** | Retrieves optional RAG context from ChromaDB and formulates domain-appropriate research questions/hypotheses. |
-| 5 | **Experiment Agent** | Checks computational feasibility; executes AST-guarded Python code or records a proposed validation methodology. |
-| 6 | **Evaluation Agent** | Evaluates executed metrics or proposed validation status and triggers bounded refinement when warranted. |
-| 7 | **Report Agent** | Compiles the citation-backed Markdown report and renders the A4 academic PDF via ReportLab. |
-
-LangGraph coordinates all seven agents over a shared `ResearchState` (`backend/app/state.py`).
+| # | Agent | Module | Core Responsibilities & Key State Outputs |
+|---:|---|---|---|
+| 1 | **Research Agent** | `agents/research_agent.py` | Classifies inquiry, generates dynamic queries (Deep mode), retrieves & deduplicates papers across 4 providers, runs India fallback, builds `citation_registry` & `retrieval_stats`. |
+| 2 | **Analysis Agent** | `agents/analysis_agent.py` | Normalizes evidence, extracts `structured_evidence` via Gemini, synthesizes `thematic_synthesis`, filters domain `common_methods`, and builds `landscape_analysis`, `global_research_landscape`, `india_research_landscape`, and `india_vs_global`. |
+| 3 | **Gap Agent** | `agents/gap_agent.py` | Synthesizes 3–5 clustered `candidate_gaps` with calibrated confidence (`0.45–0.92`), generates `candidate_directions`, and computes weighted heuristic `candidate_ranking` to select `selected_candidate`. |
+| 4 | **Hypothesis Agent** | `agents/hypothesis_agent.py` | Queries ChromaDB RAG (with graceful fallback) and formulates domain-appropriate `hypotheses` and `selected_hypothesis`. |
+| 5 | **Experiment Agent** | `agents/experiment_agent.py` | Checks dataset availability and non-synthetic code; runs AST-guarded Python via `code_executor.py` (`validation_mode="executed"`) or records a proposed methodology (`validation_mode="proposed"`). |
+| 6 | **Evaluation Agent** | `agents/evaluation_agent.py` | Evaluates executed metrics or evidence-grounded validation status (`evaluation`) and sets `refinement_required` within `max_iterations`. |
+| 7 | **Report Agent** | `agents/report_agent.py` | Compiles Quick Search reports or delegates Deep Research to `academic_report_builder.py`, resolves `[paper_XXX]` citations to `[n]`, builds programmatic References, and renders A4 PDFs via `pdf_generator.py`. |
 
 ---
 
 ## Quick Search vs. Deep Research
 
-| Capability | Quick Search (Default) | Deep Research (Toggle ON) |
+| Dimension | Quick Search (Default) | Deep Research (Toggle ON) |
 |---|---|---|
-| Academic retrieval | Yes (up to 12 papers) | Yes (staged funnel, up to 30–32 papers) |
-| Multi-provider search | Yes (all 4 providers) | Yes (all 4 providers + regional fallback) |
-| Dynamic multi-query planning | Single primary query | 8–12 academic + 2–3 regional queries |
-| Evidence synthesis | Compact thematic + structured table | Batched deep structured extraction |
-| Research landscape | Corpus overview | Existing, Global, India-specific, India vs. Global |
-| Gap discovery | Clustered gaps (up to 5) | Detailed evidence-backed gaps + citations |
-| Candidate ranking | Skipped | 3–5 candidates + heuristic priority table |
-| Conditional validation | Skipped | Guarded experiment or proposed methodology |
-| Report & PDF | Concise report + A4 PDF | Comprehensive multi-section report + A4 PDF |
+| **Query Strategy** | Single primary user query | 8–12 dynamic academic queries + 2–3 regional queries |
+| **Literature Funnel** | Up to 12 ranked papers across 4 providers | Multi-query corpus funnel (up to 30–32 selected papers) |
+| **Evidence Extraction** | Sanitized structured evidence + thematic synthesis | Batched deep structured extraction across up to 24 papers |
+| **Landscape Analysis** | Corpus overview | Existing, Global, India-specific, and India vs. Global |
+| **Gap & Candidate Analysis** | Up to 5 clustered evidence-backed gaps | Clustered gaps + 3–5 candidates + heuristic priority table |
+| **Hypothesis & Validation** | Skipped for speed | Domain-adapted hypothesis + conditional AST experiment or proposed methodology |
+| **Report & PDF** | Compact 12-section Markdown + A4 PDF | Comprehensive multi-section academic report + A4 PDF |
 
 ---
 
-## Academic Providers, RAG & Safety
+## Academic Literature Providers, RAG & Safety
 
-- **Academic Providers:** **OpenAlex** (broad works & open-access URLs), **arXiv** (preprints & direct PDF links), **Crossref** (DOI/publisher metadata), and **Semantic Scholar** (abstracts & citation counts; immediate fast-fail on HTTP 429 rate limits so other providers continue uninterrupted).
-- **Report Quality:** Early JATS/XML/HTML sanitization (`text_sanitizer.py`), decimal/abbreviation-safe sentence splitting, thematic cross-paper synthesis, clustered gaps, sequential section ordering, and programmatic References (no raw abstract dumps or fabricated DOIs).
-- **RAG Configuration (`backend/app/config.py`):** Chunk size `1000`, chunk overlap `150`, embedding model `gemini-embedding-001`, vector store `ChromaDB` (`vector_db/`), Top-K `5`, similarity threshold `0.50`.
-- **Conditional Validation & Safety (`code_executor.py`):** Any locally executed validation script undergoes `ast.parse()` screening to block restricted imports/calls and runs in an isolated subprocess bounded by `EXPERIMENT_TIMEOUT` (`300s`). When no real local dataset is available, ARDA produces a **Proposed Validation Methodology** and never fabricates metrics.
+### Multi-Provider Retrieval (`tools/literature_search.py`)
+- **OpenAlex:** Broad scholarly catalog with inverted-index abstract reconstruction, open-access URLs, and citation counts (no key required).
+- **arXiv:** Atom/XML preprint search with full abstracts, categories, and direct PDF links (no key required).
+- **Crossref:** Authoritative DOI and publisher metadata (optional `CROSSREF_MAILTO` for polite pool).
+- **Semantic Scholar:** Paper metadata and citation counts; unauthenticated HTTP `429` responses fast-fail immediately so OpenAlex, arXiv, and Crossref continue without stalling.
+
+### RAG Subsystem (`backend/app/rag/`)
+- **Chunking:** `RAG_CHUNK_SIZE = 1000` characters, `RAG_CHUNK_OVERLAP = 150` characters (`chunker.py`).
+- **Embeddings:** Google Gemini `gemini-embedding-001` (`embeddings.py`).
+- **Vector Store:** Local persistent **ChromaDB** (`vector_db/`, collection `arda_research_papers`).
+- **Retrieval:** Top-`5` chunks (`RAG_TOP_K = 5`) above `RAG_SIMILARITY_THRESHOLD = 0.50` (`retriever.py`).
+
+### Guarded Experiment Execution (`tools/code_executor.py`)
+When computational validation is feasible, `code_executor.py` parses generated Python scripts via `ast.parse()` to block restricted imports and dangerous calls before executing in an isolated subprocess bounded by `EXPERIMENT_TIMEOUT` (`300s`). When no suitable local dataset exists, ARDA sets `validation_mode = "proposed"` and documents a validation methodology instead of running synthetic placeholders.
+
+---
+
+## REST API Reference (`backend/app/main.py`)
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/` | Basic service metadata and links |
+| `GET` | `/api/health` | Liveness and configuration check |
+| `GET` | `/api/status` | System configuration and active run count |
+| `GET` | `/api/graph` | LangGraph node and edge topology |
+| `GET` | `/api/research` | List runs from memory and SQLite |
+| `POST` | `/api/research` | Start Quick or Deep Research (`mode`, `run_async`, `timeline`, `regional_focus`) |
+| `GET` | `/api/research/{run_id}` | Retrieve full serialized `ResearchState` |
+| `GET` | `/api/research/{run_id}/status` | Poll real-time progress, counts, and `progress_log` |
+| `GET` | `/api/research/{run_id}/pdf` | Download generated A4 academic PDF |
+| `GET` | `/api/research/{run_id}/summary` | Compact summary of a research run |
+| `DELETE` | `/api/research/{run_id}` | Delete a run from memory and SQLite |
 
 ---
 
@@ -92,9 +121,31 @@ ARDA/
 ├── backend/
 │   ├── requirements.txt
 │   └── app/
-│       ├── agents/         # 7 LangGraph agents
-│       ├── rag/            # Chunker, Gemini embeddings, ChromaDB store & retriever
-│       ├── tools/          # Literature search, Gemini client, citation registry, SQLite, PDF
+│       ├── agents/
+│       │   ├── research_agent.py
+│       │   ├── analysis_agent.py
+│       │   ├── gap_agent.py
+│       │   ├── hypothesis_agent.py
+│       │   ├── experiment_agent.py
+│       │   ├── evaluation_agent.py
+│       │   └── report_agent.py
+│       ├── rag/
+│       │   ├── chunker.py
+│       │   ├── embeddings.py
+│       │   ├── ingestion.py
+│       │   ├── retriever.py
+│       │   └── vector_store.py
+│       ├── tools/
+│       │   ├── literature_search.py
+│       │   ├── text_sanitizer.py
+│       │   ├── gemini_client.py
+│       │   ├── citation_registry.py
+│       │   ├── persistence.py
+│       │   ├── code_executor.py
+│       │   ├── document_loader.py
+│       │   ├── evaluator.py
+│       │   ├── academic_report_builder.py
+│       │   └── pdf_generator.py
 │       ├── config.py
 │       ├── graph.py
 │       ├── main.py
@@ -102,10 +153,10 @@ ARDA/
 ├── frontend/
 │   ├── index.html
 │   ├── css/style.css
-│   └── js/                 # app.js, research.js, files.js, pages.js, i18n.js
+│   └── js/ (app.js, research.js, files.js, pages.js, i18n.js)
 ├── tests/
 │   └── test_report_quality.py
-├── reports/                # Representative sample outputs
+├── reports/                # Representative Quick & Deep sample outputs
 ├── experiments/
 ├── data/
 ├── .env.example
@@ -116,7 +167,12 @@ ARDA/
 
 ## Installation & Running Locally (Windows)
 
-### 1. Clone & Set Up Environment
+### Prerequisites
+- Python 3.10+ (tested on Python 3.13)
+- A Google Gemini API key
+- Outbound HTTPS access to OpenAlex, arXiv, Crossref, Semantic Scholar, and Google Gemini APIs
+
+### 1. Clone & Create Virtual Environment
 ```powershell
 git clone https://github.com/ayushkumar2208/ARDA.git
 cd ARDA
@@ -126,18 +182,17 @@ pip install -r backend/requirements.txt
 ```
 
 ### 2. Configure Environment Variables
-Copy `.env.example` to `.env` and add your Gemini API key:
 ```powershell
 Copy-Item .env.example .env
 ```
-Edit `.env` and set `GOOGLE_API_KEY`. Never commit `.env`.
+Open `.env` and set `GOOGLE_API_KEY` to your Gemini API key. Never commit `.env` to version control.
 
-### 3. Start the Backend
+### 3. Start the Backend Server
 ```powershell
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --app-dir backend
 ```
 - Backend API: `http://127.0.0.1:8000`
-- Interactive API Docs: `http://127.0.0.1:8000/docs`
+- Swagger UI Docs: `http://127.0.0.1:8000/docs`
 
 ### 4. Start the Frontend
 ```powershell
@@ -147,9 +202,9 @@ Open `http://127.0.0.1:5500` in your browser. *(Opening `frontend/index.html` di
 
 ---
 
-## Testing
+## Testing & Sample Runs
 
-Run the report-quality unit regression suite:
+Run the automated report-quality regression suite:
 ```powershell
 .venv\Scripts\python.exe -m unittest tests\test_report_quality.py -v
 ```
@@ -169,24 +224,27 @@ Run the report-quality unit regression suite:
 | Component | Status |
 |---|---|
 | FastAPI Backend | Implemented |
-| LangGraph Workflow | Implemented |
-| Google Gemini (`gemini-flash-latest`) | Implemented (with transient 503 retry & fallback) |
-| OpenAlex | Implemented |
-| arXiv | Implemented |
-| Semantic Scholar | Implemented (with HTTP 429 fast-fail) |
-| Crossref | Implemented |
-| RAG / ChromaDB | Implemented |
+| LangGraph Seven-Agent Workflow | Implemented |
+| Google Gemini (`gemini-flash-latest` + `gemini-2.5-flash-lite` fallback) | Implemented |
+| OpenAlex & arXiv Retrieval | Implemented |
+| Semantic Scholar Retrieval | Implemented (with HTTP 429 fast-fail) |
+| Crossref Retrieval | Implemented |
+| RAG / ChromaDB (`gemini-embedding-001`) | Implemented |
 | Central Citation Registry | Implemented |
-| SQLite Persistence | Implemented |
-| Quick Search | Implemented |
-| Deep Research | Implemented |
-| Conditional Validation | Implemented |
-| Academic Report & ReportLab A4 PDF | Implemented |
-| Frontend Integration | Implemented (live `/status` polling & PDF download) |
+| SQLite Persistence (`data/arda_runs.db`) | Implemented |
+| Quick Search & Deep Research Modes | Implemented |
+| Conditional AST-Guarded Validation | Implemented |
+| Synthesis-First Report & ReportLab A4 PDF | Implemented |
+| Frontend Live `/status` Polling & PDF Download | Implemented |
 
 ---
 
 ## Project Evolution & Limitations
 
 - **Project Evolution:** Earlier mid-semester planning explored an experimental custom small language model (*QUBERA*) and model routing; in the final implementation, this direction was deprioritized so development could focus on evidence-grounded research orchestration, citation traceability, multi-provider retrieval, and academic PDF quality.
-- **Limitations:** ARDA depends on external academic API uptime and rate limits (e.g., unauthenticated Semantic Scholar HTTP 429s) as well as Gemini API quota; external retrieval operates primarily at the abstract level unless PDFs are uploaded to RAG; gap/candidate scores are heuristic prioritization aids rather than calibrated scientific metrics; computational validation requires a suitable local dataset; and outputs on medical topics provide academic literature synthesis only, not clinical advice.
+- **Limitations:**
+  - Dependence on external academic API availability and rate limits (e.g., unauthenticated Semantic Scholar HTTP 429s) as well as Gemini API quota.
+  - External retrieval operates primarily on titles and abstracts unless full PDFs are uploaded to RAG.
+  - Candidate priority scores and gap confidence values (`0.45–0.92`) are transparent heuristic prioritization aids, not calibrated statistical probabilities or proof of novelty.
+  - Computational validation requires a suitable local dataset; otherwise ARDA outputs a proposed validation methodology.
+  - Outputs on medical topics provide academic literature synthesis only and must not be interpreted as clinical or patient-specific medical advice.
