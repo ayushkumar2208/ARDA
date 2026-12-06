@@ -37,3 +37,18 @@ dist/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Runtime databases and vector stores
+data/*.db
+data/*.sqlite*
+vector_db/*.sqlite*
+vector_db/*/
+
+# Generated reports (keep .gitkeep and two representative samples)
+reports/*.md
+reports/*.pdf
+!reports/.gitkeep
+!reports/arda_report_arda_20261206_094638_3dd4ffdd.md
+!reports/arda_20261206_094638_3dd4ffdd_report.pdf
+!reports/arda_report_quick_ev_v2.md
+!reports/quick_ev_v2_report.pdf
