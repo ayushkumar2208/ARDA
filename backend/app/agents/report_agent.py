@@ -9,9 +9,12 @@ from app.config import REPORTS_DIR, REPORT_FORMAT
 from app.state import (
     ResearchState,
     add_error,
+    append_progress_event,
     mark_agent_completed,
     mark_agent_started,
 )
+from app.tools.academic_report_builder import build_comprehensive_academic_report
+from app.tools.pdf_generator import generate_academic_pdf
 
 
 logger = logging.getLogger(__name__)
@@ -1725,9 +1728,21 @@ def run_report_agent(
         # BUILD REPORT
         # ----------------------------------------------------
 
-        report = _build_report(
-            state
+        research_mode = _clean_text(state.get("research_mode") or "deep").lower()
+        append_progress_event(
+            state,
+            "report_synthesis",
+            "Synthesising comprehensive academic report..."
+            if research_mode != "quick"
+            else "Formatting Quick Search summary report...",
         )
+
+        if research_mode != "quick":
+            report = build_comprehensive_academic_report(state)
+        else:
+            report = _build_report(
+                state
+            )
 
         # ----------------------------------------------------
         # VALIDATE
@@ -1738,13 +1753,28 @@ def run_report_agent(
         )
 
         # ----------------------------------------------------
-        # SAVE
+        # SAVE MARKDOWN & GENERATE ACADEMIC PDF
         # ----------------------------------------------------
 
         report_path = _save_report(
             state=state,
             report=report,
         )
+
+        pdf_path_str: str | None = None
+        try:
+            append_progress_event(
+                state,
+                "pdf_generation",
+                "Generating A4 academic PDF report...",
+            )
+            pdf_path = generate_academic_pdf(state, report)
+            pdf_path_str = str(pdf_path)
+        except Exception as pdf_exc:
+            logger.warning("PDF generation failed: %s", pdf_exc)
+            warnings = list(state.get("warnings") or [])
+            warnings.append(f"PDF generation failed: {pdf_exc}")
+            state["warnings"] = warnings
 
         # ----------------------------------------------------
         # STORE
@@ -1757,6 +1787,10 @@ def run_report_agent(
         state[
             "report_path"
         ] = report_path
+
+        state[
+            "pdf_path"
+        ] = pdf_path_str
 
         # ----------------------------------------------------
         # METADATA

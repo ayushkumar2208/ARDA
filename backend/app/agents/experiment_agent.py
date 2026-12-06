@@ -44,6 +44,7 @@ from app.state import (
     ResearchState,
     add_error,
     add_warning,
+    append_progress_event,
     mark_agent_completed,
     mark_agent_started,
 )
@@ -924,14 +925,35 @@ def run_experiment_agent(
         AGENT_NAME,
     )
 
+    research_mode = _clean_text(state.get("research_mode") or "deep").lower()
+    if research_mode == "quick":
+        state["validation_mode"] = "skipped"
+        mark_agent_completed(state, AGENT_NAME)
+        return state
+
     try:
 
         # --------------------------------------------------------------
-        # Select hypothesis
+        # Select hypothesis (gracefully handle missing hypothesis)
         # --------------------------------------------------------------
+
+        if not _as_list(state.get("hypotheses")):
+            state["validation_mode"] = "proposed"
+            add_warning(
+                state,
+                "No testable hypothesis was available; experiment execution skipped.",
+            )
+            mark_agent_completed(state, AGENT_NAME)
+            return state
 
         hypothesis = _select_hypothesis(
             state
+        )
+
+        append_progress_event(
+            state,
+            "experiment_design",
+            "Designing validation methodology / computational experiment...",
         )
 
         # --------------------------------------------------------------
@@ -983,31 +1005,37 @@ def run_experiment_agent(
         state["metadata"] = metadata
 
         # --------------------------------------------------------------
-        # Execute experiment
+        # Execute experiment (only if enabled and code is present)
         # --------------------------------------------------------------
 
-        result = execute_experiment(
-            plan
-        )
-
-        _store_experiment_result(
-            state=state,
-            result=result,
-        )
-
-        # --------------------------------------------------------------
-        # Warnings
-        # --------------------------------------------------------------
-
-        if not ENABLE_EXPERIMENT_EXECUTION:
-
-            add_warning(
-                state,
-                (
-                    "Experiment was designed but not executed "
-                    "because ENABLE_EXPERIMENT_EXECUTION=false."
-                ),
-            )
+        has_code = bool(_clean_text(plan.get("code")))
+        if ENABLE_EXPERIMENT_EXECUTION and has_code:
+            try:
+                result = execute_experiment(plan)
+                _store_experiment_result(state=state, result=result)
+                exec_status = _clean_text(result.get("status")).lower() if isinstance(result, dict) else ""
+                if exec_status in {"failed", "error"}:
+                    state["validation_mode"] = "proposed"
+                    add_warning(
+                        state,
+                        "Computational validation could not complete in sandbox; falling back to proposed validation methodology.",
+                    )
+                else:
+                    state["validation_mode"] = "executed"
+            except Exception as exec_exc:
+                logger.warning("Guarded experiment execution fallback: %s", exec_exc)
+                state["validation_mode"] = "proposed"
+                add_warning(
+                    state,
+                    f"Experiment execution did not complete ({exec_exc}); proposed validation methodology retained.",
+                )
+        else:
+            state["validation_mode"] = "proposed"
+            if not ENABLE_EXPERIMENT_EXECUTION:
+                add_warning(
+                    state,
+                    "Experiment was designed as proposed validation methodology (ENABLE_EXPERIMENT_EXECUTION=false).",
+                )
 
         # --------------------------------------------------------------
         # Mark completion
@@ -1023,15 +1051,15 @@ def run_experiment_agent(
     except Exception as exc:
 
         logger.exception(
-            "Experiment agent failed."
+            "Experiment agent encountered an issue."
         )
 
-        add_error(
+        state["validation_mode"] = "proposed"
+        add_warning(
             state,
-            f"{AGENT_NAME}: {exc}",
+            f"Experiment/validation stage degraded gracefully: {exc}",
         )
-
-        state["status"] = "failed"
+        mark_agent_completed(state, AGENT_NAME)
 
         return state
 

@@ -8,9 +8,11 @@ from app.state import (
     ResearchGap,
     ResearchState,
     add_error,
+    append_progress_event,
     mark_agent_completed,
     mark_agent_started,
 )
+from app.tools.gemini_client import generate_json, is_gemini_configured
 
 
 logger = logging.getLogger(__name__)
@@ -527,6 +529,252 @@ def _build_gap_summary(
 # ============================================================
 
 
+def _generate_deep_gaps_llm(
+    state: ResearchState,
+) -> list[ResearchGap]:
+    """
+    Use Gemini + structured_evidence + landscape_analysis to produce
+    concrete, evidence-backed research gaps.
+    """
+    structured = state.get("structured_evidence") or []
+    landscape = state.get("landscape_analysis") or {}
+    india_ls = state.get("india_research_landscape") or {}
+
+    ev_lines = []
+    for ev in structured[:20]:
+        sid = ev.get("source_id", "")
+        ev_lines.append(
+            f"[{sid}] {ev.get('title', '')} | Finding: {ev.get('important_findings', '')} | "
+            f"Limitation: {ev.get('limitations', '')} | Future: {ev.get('future_work', '')}"
+        )
+
+    prompt = f"""
+You are ARDA's Research Gap Discovery Agent.
+Topic: {_clean_text(state.get("research_query"))}
+Domain: {_clean_text(state.get("domain"))}
+Objective: {_clean_text(state.get("objective"))}
+
+Existing Research Summary:
+{_clean_text(landscape.get("what_already_exists") or state.get("research_landscape"))}
+
+Regional ({state.get("regional_focus") or "India"}) Summary:
+{_clean_text(india_ls.get("summary"))}
+
+Structured Evidence:
+{chr(10).join(ev_lines)}
+
+Identify 3 to 5 specific, evidence-backed research gaps.
+Avoid vague statements like "More research is required."
+Every gap must cite supporting [paper_XXX] IDs from the evidence above.
+
+Return ONLY a JSON array of objects with exact keys:
+[
+  {{
+    "title": "...",
+    "existing_research": "What has already been attempted [paper_XXX].",
+    "evidence_summary": "Specific findings/limitations from retrieved papers [paper_XXX].",
+    "unresolved_problem": "Exactly what remains unknown or weak.",
+    "why_gap_exists": "e.g., limited datasets, methodological limitations, lack of regional studies, poor generalization, missing comparisons.",
+    "research_opportunity": "...",
+    "potential_impact": "High/Medium/Low with brief justification.",
+    "feasibility": "High/Medium/Low with brief justification.",
+    "confidence": 0.8,
+    "supporting_source_ids": ["paper_001"]
+  }}
+]
+""".strip()
+
+    parsed = generate_json(prompt, temperature=0.2, default=[])
+    if isinstance(parsed, dict) and isinstance(parsed.get("gaps"), list):
+        parsed = parsed["gaps"]
+    if not isinstance(parsed, list):
+        return []
+
+    gaps: list[ResearchGap] = []
+    for idx, item in enumerate(parsed[:5], start=1):
+        if not isinstance(item, dict) or not _clean_text(item.get("title")):
+            continue
+        source_ids = [
+            _clean_text(s) for s in (item.get("supporting_source_ids") or []) if _clean_text(s)
+        ]
+        try:
+            conf = max(0.2, min(float(item.get("confidence", 0.7)), 0.95))
+        except (TypeError, ValueError):
+            conf = 0.7
+
+        unresolved = _clean_text(item.get("unresolved_problem"))
+        existing = _clean_text(item.get("existing_research"))
+        why = _clean_text(item.get("why_gap_exists"))
+        opportunity = _clean_text(item.get("research_opportunity"))
+
+        gap = ResearchGap(
+            gap_id=_generate_gap_id(idx),
+            title=_clean_text(item.get("title")),
+            description=f"{existing} Unresolved: {unresolved} Why it exists: {why}".strip(),
+            supporting_evidence=[_clean_text(item.get("evidence_summary"))] if _clean_text(item.get("evidence_summary")) else [],
+            affected_area=_clean_text(state.get("domain")) or "Research domain",
+            novelty_reasoning=f"Potential opportunity: {opportunity}",
+            confidence=round(conf, 4),
+        )
+        # Attach extended structured fields
+        gap["existing_research"] = existing  # type: ignore[typeddict-unknown-key]
+        gap["evidence_summary"] = _clean_text(item.get("evidence_summary"))  # type: ignore[typeddict-unknown-key]
+        gap["unresolved_problem"] = unresolved  # type: ignore[typeddict-unknown-key]
+        gap["why_gap_exists"] = why  # type: ignore[typeddict-unknown-key]
+        gap["research_opportunity"] = opportunity  # type: ignore[typeddict-unknown-key]
+        gap["potential_impact"] = _clean_text(item.get("potential_impact"))  # type: ignore[typeddict-unknown-key]
+        gap["feasibility"] = _clean_text(item.get("feasibility"))  # type: ignore[typeddict-unknown-key]
+        gap["supporting_source_ids"] = source_ids  # type: ignore[typeddict-unknown-key]
+        gaps.append(gap)
+
+    return gaps
+
+
+def _generate_and_rank_candidates_llm(
+    state: ResearchState,
+    gaps: list[ResearchGap],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """
+    Propose 3-5 candidate research directions from the identified gaps,
+    score them with transparent heuristic ARDA decision scores, and select
+    the highest-priority candidate.
+    """
+    if not gaps or not is_gemini_configured():
+        return [], [], None
+
+    gap_blocks = []
+    for g in gaps:
+        gap_blocks.append(
+            f"{g.get('gap_id')}: {g.get('title')} | Unresolved: {g.get('unresolved_problem', g.get('description'))} | "
+            f"Sources: {', '.join(g.get('supporting_source_ids', []))}"
+        )
+
+    prompt = f"""
+You are ARDA's Research Direction & Decision Agent.
+Topic: {_clean_text(state.get("research_query"))}
+Objective: {_clean_text(state.get("objective"))}
+Constraints: {", ".join(state.get("constraints") or []) or "None"}
+
+Identified Research Gaps:
+{chr(10).join(gap_blocks)}
+
+Propose 3 to 5 concrete candidate research directions addressing these gaps.
+Use cautious academic phrasing ("candidate research direction", "potential research opportunity", "underexplored direction") — do NOT claim unverified novelty.
+Score each candidate on a 1-10 integer scale for transparent heuristic decision ranking.
+
+Return ONLY a JSON array:
+[
+  {{
+    "title": "...",
+    "research_problem": "...",
+    "supporting_gap_id": "gap_01",
+    "supporting_gap_title": "...",
+    "research_question": "...",
+    "existing_work": "...",
+    "unresolved_aspect": "...",
+    "proposed_approach": "...",
+    "possible_methodology": "...",
+    "required_resources": "...",
+    "feasibility": "High/Medium/Low",
+    "potential_contribution": "...",
+    "limitations_risks": "...",
+    "supporting_source_ids": ["paper_001"],
+    "scores": {{
+      "evidence_gap": 8,
+      "evidence_support": 8,
+      "objective_relevance": 9,
+      "potential_impact": 8,
+      "feasibility": 7,
+      "data_availability": 7,
+      "estimated_novelty": 7
+    }}
+  }}
+]
+""".strip()
+
+    parsed = generate_json(prompt, temperature=0.25, default=[])
+    if isinstance(parsed, dict) and isinstance(parsed.get("candidates"), list):
+        parsed = parsed["candidates"]
+    if not isinstance(parsed, list) or not parsed:
+        return [], [], None
+
+    weights = {
+        "evidence_gap": 0.20,
+        "evidence_support": 0.18,
+        "objective_relevance": 0.18,
+        "potential_impact": 0.16,
+        "feasibility": 0.12,
+        "data_availability": 0.08,
+        "estimated_novelty": 0.08,
+    }
+
+    candidates: list[dict[str, Any]] = []
+    ranking: list[dict[str, Any]] = []
+
+    for idx, item in enumerate(parsed[:5], start=1):
+        if not isinstance(item, dict) or not _clean_text(item.get("title")):
+            continue
+        cid = f"cand_{idx:02d}"
+        raw_scores = item.get("scores") if isinstance(item.get("scores"), dict) else {}
+        clean_scores: dict[str, int] = {}
+        weighted = 0.0
+        for factor, w in weights.items():
+            try:
+                val = max(1, min(10, int(round(float(raw_scores.get(factor, 6))))))
+            except (TypeError, ValueError):
+                val = 6
+            clean_scores[factor] = val
+            weighted += val * w
+
+        overall = round(weighted, 2)
+        cand = {
+            "candidate_id": cid,
+            "title": _clean_text(item.get("title")),
+            "research_problem": _clean_text(item.get("research_problem")),
+            "supporting_gap_id": _clean_text(item.get("supporting_gap_id")),
+            "supporting_gap_title": _clean_text(item.get("supporting_gap_title")),
+            "research_question": _clean_text(item.get("research_question")),
+            "existing_work": _clean_text(item.get("existing_work")),
+            "unresolved_aspect": _clean_text(item.get("unresolved_aspect")),
+            "proposed_approach": _clean_text(item.get("proposed_approach")),
+            "possible_methodology": _clean_text(item.get("possible_methodology")),
+            "required_resources": _clean_text(item.get("required_resources")),
+            "feasibility": _clean_text(item.get("feasibility")),
+            "potential_contribution": _clean_text(item.get("potential_contribution")),
+            "limitations_risks": _clean_text(item.get("limitations_risks")),
+            "supporting_source_ids": [
+                _clean_text(s) for s in (item.get("supporting_source_ids") or []) if _clean_text(s)
+            ],
+            "heuristic_scores": clean_scores,
+            "overall_priority_score": overall,
+        }
+        candidates.append(cand)
+        ranking.append(
+            {
+                "candidate_id": cid,
+                "title": cand["title"],
+                "scores": clean_scores,
+                "overall_priority_score": overall,
+                "score_note": "Heuristic ARDA decision score (1-10), not a scientifically validated metric.",
+            }
+        )
+
+    ranking.sort(key=lambda r: r["overall_priority_score"], reverse=True)
+    candidates.sort(key=lambda c: c["overall_priority_score"], reverse=True)
+
+    selected = candidates[0] if candidates else None
+    if selected:
+        s = selected["heuristic_scores"]
+        selected["selection_rationale"] = (
+            f"Selected '{selected['title']}' with highest heuristic ARDA priority score "
+            f"({selected['overall_priority_score']}/10), driven by evidence gap ({s['evidence_gap']}/10), "
+            f"evidence support ({s['evidence_support']}/10), objective relevance ({s['objective_relevance']}/10), "
+            f"and feasibility ({s['feasibility']}/10)."
+        )
+
+    return candidates, ranking, selected
+
+
 def run_gap_agent(
     state: ResearchState,
 ) -> ResearchState:
@@ -606,64 +854,47 @@ def run_gap_agent(
         # BUILD CANDIDATE GAPS
         # ----------------------------------------------------
 
+        research_mode = (_clean_text(state.get("research_mode")) or "deep").lower()
         gaps: list[ResearchGap] = []
 
-        gap_index = 1
-
-        # Explicit literature limitations are the strongest
-        # input available to this implementation.
-        for limitation in limitations:
-            gap = _build_gap_from_limitation(
-                limitation=limitation,
-                index=gap_index,
-                state=state,
+        if research_mode != "quick" and is_gemini_configured():
+            append_progress_event(
+                state,
+                "gap_identification",
+                "Identifying evidence-backed research gaps...",
             )
+            gaps = _generate_deep_gaps_llm(state)
 
-            gaps.append(
-                gap
-            )
+        gap_index = len(gaps) + 1
 
-            gap_index += 1
-
-        # Unresolved problems may contain additional
-        # information not represented in limitations_found.
-        for problem in unresolved:
-            normalized_problem = (
-                _normalize_for_comparison(
-                    problem
+        if not gaps:
+            # Deterministic fallback from explicit limitations
+            for limitation in limitations:
+                gap = _build_gap_from_limitation(
+                    limitation=limitation,
+                    index=gap_index,
+                    state=state,
                 )
-            )
+                gaps.append(gap)
+                gap_index += 1
 
-            already_present = any(
-                normalized_problem
-                in _normalize_for_comparison(
-                    evidence_text
+            for problem in unresolved:
+                normalized_problem = _normalize_for_comparison(problem)
+                already_present = any(
+                    normalized_problem in _normalize_for_comparison(evidence_text)
+                    or _normalize_for_comparison(evidence_text) in normalized_problem
+                    for gap in gaps
+                    for evidence_text in gap.get("supporting_evidence", [])
                 )
-                or _normalize_for_comparison(
-                    evidence_text
+                if already_present:
+                    continue
+                gap = _build_gap_from_limitation(
+                    limitation=problem,
+                    index=gap_index,
+                    state=state,
                 )
-                in normalized_problem
-                for gap in gaps
-                for evidence_text in gap.get(
-                    "supporting_evidence",
-                    [],
-                )
-            )
-
-            if already_present:
-                continue
-
-            gap = _build_gap_from_limitation(
-                limitation=problem,
-                index=gap_index,
-                state=state,
-            )
-
-            gaps.append(
-                gap
-            )
-
-            gap_index += 1
+                gaps.append(gap)
+                gap_index += 1
 
         # If no explicit limitations exist, create one
         # methodological opportunity rather than inventing
@@ -801,6 +1032,38 @@ def run_gap_agent(
         # ----------------------------------------------------
         # COMPLETE
         # ----------------------------------------------------
+
+        # ----------------------------------------------------
+        # CANDIDATE DIRECTIONS & RANKING (DEEP RESEARCH)
+        # ----------------------------------------------------
+        if research_mode != "quick" and is_gemini_configured() and gaps:
+            append_progress_event(
+                state,
+                "candidate_generation",
+                f"Identified {len(gaps)} gaps; generating and ranking candidate research directions...",
+                {"gap_count": len(gaps)},
+            )
+            candidates, ranking, selected_cand = _generate_and_rank_candidates_llm(
+                state, gaps
+            )
+            if candidates:
+                state["candidate_directions"] = candidates
+                state["candidate_ranking"] = ranking
+                state["selected_candidate"] = selected_cand
+                append_progress_event(
+                    state,
+                    "candidate_selected",
+                    (
+                        f"Selected candidate: {selected_cand['title']} "
+                        f"(Priority {selected_cand['overall_priority_score']}/10)"
+                        if selected_cand
+                        else f"Generated {len(candidates)} candidate directions."
+                    ),
+                    {
+                        "candidate_count": len(candidates),
+                        "selected_candidate": selected_cand["title"] if selected_cand else "",
+                    },
+                )
 
         state[
             "updated_at"

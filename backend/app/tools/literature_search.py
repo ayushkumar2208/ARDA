@@ -910,17 +910,25 @@ def search_openalex(
         open_access = item.get("open_access") or {}
         primary_location = item.get("primary_location") or {}
 
-        url = ""
+        oa_url = ""
+        is_oa: bool | None = None
         if isinstance(open_access, dict):
-            url = _normalize_text(open_access.get("oa_url"))
+            oa_url = _normalize_text(open_access.get("oa_url"))
+            if "is_oa" in open_access:
+                is_oa = bool(open_access.get("is_oa"))
 
-        if not url and isinstance(primary_location, dict):
-            url = _normalize_text(
+        pdf_url = ""
+        landing_url = ""
+        if isinstance(primary_location, dict):
+            pdf_url = _normalize_text(primary_location.get("pdf_url"))
+            landing_url = _normalize_text(
                 primary_location.get("landing_page_url")
             )
 
-        if not url:
-            url = raw_id or (f"https://doi.org/{doi}" if doi else "")
+        if not pdf_url and oa_url.lower().endswith(".pdf"):
+            pdf_url = oa_url
+
+        url = oa_url or landing_url or raw_id or (f"https://doi.org/{doi}" if doi else "")
 
         venue = ""
         if isinstance(primary_location, dict):
@@ -979,8 +987,10 @@ def search_openalex(
                 publication_year=publication_year,
                 venue=venue,
                 url=url,
+                pdf_url=pdf_url,
                 doi=doi,
                 source="openalex",
+                open_access=is_oa,
                 relevance_score=relevance_score,
                 citation_count=citation_count,
                 keywords=keywords,
@@ -1139,6 +1149,14 @@ def search_arxiv(
             4,
         )
 
+        pdf_url = ""
+        for link_el in entry.findall(f"{_ARXIV_ATOM_NS}link"):
+            if link_el.attrib.get("title") == "pdf":
+                pdf_url = _normalize_text(link_el.attrib.get("href"))
+                break
+        if not pdf_url and arxiv_id:
+            pdf_url = f"https://arxiv.org/pdf/{arxiv_id}"
+
         papers.append(
             LiteraturePaper(
                 paper_id=paper_id,
@@ -1148,8 +1166,10 @@ def search_arxiv(
                 publication_year=publication_year,
                 venue=venue,
                 url=raw_url,
+                pdf_url=pdf_url,
                 doi=doi,
                 source="arxiv",
+                open_access=True,
                 relevance_score=relevance_score,
                 citation_count=None,
                 keywords=keywords,
@@ -1645,6 +1665,107 @@ def search_multiple_queries(
     return all_papers[
         :max_results
     ]
+
+
+def search_literature_corpus(
+    queries: list[str],
+    *,
+    primary_query: str = "",
+    limit_per_query: int = 8,
+    max_selected: int = 30,
+    year_min: int | None = None,
+    year_max: int | None = None,
+    mode: str | None = None,
+    progress_cb: Any = None,
+) -> tuple[list[LiteraturePaper], dict[str, Any]]:
+    """
+    Staged Deep Research retrieval funnel across all providers:
+        queries -> discovered -> deduplicated + merged -> timeline filtered
+        -> ranked -> selected corpus.
+    Returns (selected_papers, retrieval_stats).
+    """
+    if not queries:
+        return [], {
+            "query_count": 0,
+            "discovered_count": 0,
+            "unique_count": 0,
+            "filtered_count": 0,
+            "selected_count": 0,
+            "provider_counts": {},
+        }
+
+    search_mode = (mode or LITERATURE_SEARCH_MODE).strip().lower()
+    all_papers: list[LiteraturePaper] = []
+    provider_counts: dict[str, int] = {}
+
+    for idx, q in enumerate(queries, start=1):
+        cleaned = _normalize_text(q)
+        if not cleaned:
+            continue
+        if callable(progress_cb):
+            progress_cb(
+                f"Searching academic providers ({idx}/{len(queries)}): {cleaned}",
+                {"query_index": idx, "total_queries": len(queries), "query": cleaned},
+            )
+        try:
+            results = search_literature(
+                cleaned,
+                limit=limit_per_query,
+                mode=search_mode,
+            )
+            for p in results:
+                src = _normalize_text(p.get("source")) or "unknown"
+                provider_counts[src] = provider_counts.get(src, 0) + 1
+            all_papers.extend(results)
+        except Exception as exc:
+            logger.warning("Corpus query failed for '%s': %s", cleaned, exc)
+
+    discovered_count = len(all_papers)
+    if not all_papers:
+        return [], {
+            "query_count": len(queries),
+            "discovered_count": 0,
+            "unique_count": 0,
+            "filtered_count": 0,
+            "selected_count": 0,
+            "provider_counts": provider_counts,
+        }
+
+    deduped = deduplicate_papers(all_papers)
+    merged = _merge_paper_metadata(deduped)
+    unique_count = len(merged)
+
+    if year_min is not None or year_max is not None:
+        filtered: list[LiteraturePaper] = []
+        for p in merged:
+            y = p.get("publication_year")
+            if y is None:
+                filtered.append(p)
+                continue
+            if year_min is not None and y < year_min:
+                continue
+            if year_max is not None and y > year_max:
+                continue
+            filtered.append(p)
+        if filtered:
+            merged = filtered
+
+    filtered_count = len(merged)
+    rank_query = _normalize_text(primary_query) or " ".join(
+        _normalize_text(q) for q in queries[:4]
+    )
+    ranked = rank_papers(rank_query, merged)
+    selected = ranked[:max_selected]
+
+    stats = {
+        "query_count": len(queries),
+        "discovered_count": discovered_count,
+        "unique_count": unique_count,
+        "filtered_count": filtered_count,
+        "selected_count": len(selected),
+        "provider_counts": provider_counts,
+    }
+    return selected, stats
 
 
 # ============================================================

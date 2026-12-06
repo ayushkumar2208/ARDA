@@ -11,6 +11,7 @@ from app.state import (
     ExperimentResult,
     ResearchState,
     add_error,
+    append_progress_event,
     mark_agent_completed,
     mark_agent_started,
 )
@@ -1141,10 +1142,41 @@ def run_evaluation_agent(
             "experiment_result"
         )
 
+        research_mode = _clean_text(state.get("research_mode") or "deep").lower()
+        validation_mode = _clean_text(state.get("validation_mode") or "")
+
         if not experiment_result:
-            raise ValueError(
-                "Evaluation Agent requires an experiment result."
+            ev_count = len(state.get("structured_evidence") or state.get("retrieved_evidence") or [])
+            gap_count = len(state.get("candidate_gaps") or [])
+            msg = (
+                "Quick Search completed without experimental execution."
+                if research_mode == "quick"
+                else "Validation methodology was proposed without local code execution; evaluation is grounded in retrieved literature evidence."
             )
+            evaluation = EvaluationResult(
+                experiment_id="proposed_validation",
+                hypothesis_supported=False,
+                conclusion=msg,
+                findings=[
+                    f"Retrieved evidence records evaluated: {ev_count}.",
+                    f"Candidate research gaps identified: {gap_count}.",
+                ],
+                strengths=["Grounded in multi-provider academic literature and central citation registry."],
+                limitations=[
+                    "No empirical experiment was executed locally; quantitative validation remains proposed."
+                ],
+                unexpected_results=[],
+                metric_analysis={},
+                evidence_alignment=[],
+                recommendations=["Execute the proposed validation methodology with domain-appropriate datasets."],
+                confidence=0.65 if ev_count >= 5 else 0.45,
+                requires_refinement=False,
+            )
+            state["evaluation"] = evaluation
+            state["refinement_required"] = False
+            state["updated_at"] = _utc_now()
+            append_progress_event(state, "evaluation", msg)
+            return mark_agent_completed(state, AGENT_NAME)
 
         experiment_id = _clean_text(
             experiment_result.get(

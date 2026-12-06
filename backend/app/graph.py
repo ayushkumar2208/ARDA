@@ -561,34 +561,24 @@ def create_research_state(
         )
 
     if constraints is None:
-        constraints = {}
+        constraints_list: list[str] = []
+    elif isinstance(constraints, list):
+        constraints_list = [str(c) for c in constraints]
+    elif isinstance(constraints, dict):
+        constraints_list = [f"{k}: {v}" for k, v in constraints.items()]
+    else:
+        constraints_list = [str(constraints)]
 
     # --------------------------------------------------------------
     # create_initial_state is the canonical state factory.
     # --------------------------------------------------------------
 
-    try:
-
-        state = create_initial_state(
-            query=query,
-            domain=domain,
-            objective=objective,
-            constraints=constraints,
-        )
-
-    except TypeError:
-
-        # Compatibility fallback for alternate state factory
-        # signatures.
-        state = create_initial_state(
-            query=query,
-            domain=domain,
-            objective=objective,
-        )
-
-        state["constraints"] = (
-            constraints
-        )
+    state = create_initial_state(
+        research_query=query,
+        domain=domain,
+        objective=objective,
+        constraints=constraints_list,
+    )
 
     # --------------------------------------------------------------
     # Add optional user-provided fields.

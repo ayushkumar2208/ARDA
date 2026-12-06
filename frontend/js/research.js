@@ -602,7 +602,14 @@ function applyBackendStateToResult(project, state) {
 
     if (state.final_report) {
 
+        project.result.fullMarkdown = state.final_report;
         project.result.report.summary = state.final_report.slice(0, 600);
+
+    }
+
+    if (state.run_id) {
+
+        project.runId = state.run_id;
 
     }
 
@@ -650,6 +657,22 @@ function applyDirectPapersToResult(project, papers, isDeep) {
 
 }
 
+function stepFromBackendStatus(st) {
+
+    const completed = Array.isArray(st.completed_agents) ? st.completed_agents : [];
+    const cur = st.current_agent || "";
+
+    if (completed.indexOf("report_agent") !== -1) { return 8; }
+    if (completed.indexOf("evaluation_agent") !== -1 || cur === "report_agent") { return 7; }
+    if (completed.indexOf("experiment_agent") !== -1 || cur === "evaluation_agent") { return 6; }
+    if (completed.indexOf("hypothesis_agent") !== -1 || cur === "experiment_agent") { return 5; }
+    if (completed.indexOf("gap_agent") !== -1 || cur === "hypothesis_agent") { return 4; }
+    if (completed.indexOf("analysis_agent") !== -1 || cur === "gap_agent") { return 3; }
+    if (completed.indexOf("research_agent") !== -1 || cur === "analysis_agent") { return 1; }
+    return 0;
+
+}
+
 async function runResearchPipeline(project) {
 
     const isDeep = !!(project.options && project.options.deep);
@@ -657,6 +680,7 @@ async function runResearchPipeline(project) {
     const constraintsList = (project.details && project.details.constraints)
         ? String(project.details.constraints).split(",").map(function (s) { return s.trim(); }).filter(Boolean)
         : [];
+    const startedAtMs = Date.now();
 
     try {
 
@@ -667,7 +691,10 @@ async function runResearchPipeline(project) {
                 query: query,
                 domain: (project.details && project.details.domain) || "",
                 objective: (project.details && project.details.objective) || query,
-                constraints: constraintsList
+                constraints: constraintsList,
+                mode: isDeep ? "deep" : "quick",
+                regional_focus: "India",
+                run_async: true
             })
         });
 
@@ -677,12 +704,52 @@ async function runResearchPipeline(project) {
 
             if (startData && startData.run_id) {
 
-                const stateResp = await fetch(ARDA_API_BASE + "/research/" + encodeURIComponent(startData.run_id));
+                const runId = startData.run_id;
+                project.runId = runId;
+
+                // Poll real backend status until completed or failed
+                while (ARDA_PROJECTS.indexOf(project) !== -1) {
+
+                    await new Promise(function (resolve) { setTimeout(resolve, 1400); });
+
+                    const statusResp = await fetch(ARDA_API_BASE + "/research/" + encodeURIComponent(runId) + "/status");
+                    if (!statusResp.ok) { break; }
+
+                    const st = await statusResp.json();
+                    const logs = Array.isArray(st.progress_log) ? st.progress_log : [];
+                    const latestMsg = logs.length ? logs[logs.length - 1].message : "";
+
+                    project.liveStatus = {
+                        elapsedSec: Math.round((Date.now() - startedAtMs) / 1000),
+                        message: latestMsg,
+                        queryCount: st.query_count || 0,
+                        discoveredCount: st.discovered_count || 0,
+                        uniqueCount: st.unique_count || 0,
+                        selectedCount: st.selected_count || 0,
+                        evidenceCount: st.evidence_count || 0,
+                        gapCount: st.gap_count || 0,
+                        candidateCount: st.candidate_count || 0,
+                        selectedCandidate: st.selected_candidate || ""
+                    };
+                    project.step = Math.max(project.step || 0, stepFromBackendStatus(st));
+                    if (activeProjectId === project.id) {
+                        renderConversation();
+                    }
+
+                    if (st.status === "completed" || st.status === "failed") {
+                        break;
+                    }
+
+                }
+
+                const stateResp = await fetch(ARDA_API_BASE + "/research/" + encodeURIComponent(runId));
 
                 if (stateResp.ok) {
 
                     const state = await stateResp.json();
                     applyBackendStateToResult(project, state);
+                    project.step = RESEARCH_STEPS.length;
+                    project.status = "done";
                     saveProjects();
                     return;
 
@@ -718,75 +785,30 @@ function startRun(project) {
 
     project.step = 0;
 
+    project.liveStatus = null;
+
     saveProjects();
 
     renderAll();
 
-    const isDeep = !!(project.options && project.options.deep);
-    const intervalMs = isDeep ? DEEP_STEP_MS : STEP_MS;
-
-    let pipelineDone = false;
-
     runResearchPipeline(project).finally(function () {
 
-        pipelineDone = true;
-
-    });
-
-    runTimer = setInterval(function () {
-
-        if (ARDA_PROJECTS.indexOf(project) === -1) {
-
-            clearInterval(runTimer);
-
-            runTimer = null;
-
-            runProject = null;
-
-            return;
-
-        }
-
-        if (project.step < RESEARCH_STEPS.length - 1) {
-
-            project.step += 1;
-            saveProjects();
-            renderAll();
-            return;
-
-        }
-
-        if (!pipelineDone) {
-
-            return;
-
-        }
+        if (ARDA_PROJECTS.indexOf(project) === -1) { return; }
 
         project.step = RESEARCH_STEPS.length;
-
         project.status = "done";
-
-        clearInterval(runTimer);
-
-        runTimer = null;
-
         runProject = null;
-
         saveProjects();
 
         if (activeProjectId === project.id) {
-
             panelOpen = true;
-
         }
 
         renderAll();
-
         refreshPage();
-
         notifyResearchDone();
 
-    }, intervalMs);
+    });
 
 }
 
@@ -1112,10 +1134,23 @@ function buildConversation(p) {
 
     if (p.status === "running" && p.step < RESEARCH_STEPS.length) {
 
-        const modeTag = (p.options && p.options.deep) ? "Deep Research · " : "";
-        html += `<div class="run-status"><span class="run-dot"></span>
-                 ${modeTag}Step ${p.step + 1} of ${RESEARCH_STEPS.length}:
-                 <strong>${escapeHTML(RESEARCH_STEPS[p.step].title)}</strong>…</div>`;
+        const modeTag = (p.options && p.options.deep) ? "Deep Research · " : "Quick Search · ";
+        const ls = p.liveStatus;
+        if (ls && ls.message) {
+            const metrics = [];
+            if (ls.queryCount) { metrics.push(ls.queryCount + " queries"); }
+            if (ls.discoveredCount) { metrics.push(ls.discoveredCount + " discovered"); }
+            if (ls.selectedCount) { metrics.push(ls.selectedCount + " selected"); }
+            if (ls.gapCount) { metrics.push(ls.gapCount + " gaps"); }
+            if (ls.candidateCount) { metrics.push(ls.candidateCount + " candidates"); }
+            const metricStr = metrics.length ? " (" + metrics.join(" · ") + ")" : "";
+            html += `<div class="run-status"><span class="run-dot"></span>
+                     ${modeTag}${ls.elapsedSec || 0}s · <strong>${escapeHTML(ls.message)}</strong>${escapeHTML(metricStr)}</div>`;
+        } else {
+            html += `<div class="run-status"><span class="run-dot"></span>
+                     ${modeTag}Step ${p.step + 1} of ${RESEARCH_STEPS.length}:
+                     <strong>${escapeHTML(RESEARCH_STEPS[p.step].title)}</strong>…</div>`;
+        }
 
     }
 
@@ -1489,6 +1524,13 @@ function downloadReport(p) {
 
 
 function printReport(p) {
+
+    if (p && p.runId) {
+
+        window.open(ARDA_API_BASE + "/research/" + encodeURIComponent(p.runId) + "/pdf", "_blank", "noopener,noreferrer");
+        return;
+
+    }
 
     const r = p.result;
 

@@ -25,8 +25,10 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import ( # type: ignore
@@ -34,6 +36,7 @@ from fastapi import ( # type: ignore
     HTTPException,
 )
 from fastapi.middleware.cors import CORSMiddleware # type: ignore
+from fastapi.responses import FileResponse # type: ignore
 from pydantic import BaseModel, Field
 
 from app.config import (
@@ -47,11 +50,24 @@ from app.config import (
 )
 
 from app.graph import (
+    create_research_state,
     get_graph_structure,
     run_research,
 )
 
-from app.state import ResearchState
+from app.state import (
+    ResearchState,
+    register_progress_hook,
+    unregister_progress_hook,
+)
+from app.tools.pdf_generator import generate_academic_pdf
+from app.tools.persistence import (
+    delete_persisted_run,
+    init_db,
+    list_persisted_runs,
+    load_run_state,
+    save_run_state,
+)
 
 
 # ============================================================================
@@ -149,17 +165,29 @@ class ResearchRequest(BaseModel):
         description="Research objective.",
     )
 
-    constraints: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Research constraints.",
+    constraints: Any = Field(
+        default_factory=list,
+        description="Research constraints (list or dict).",
+    )
+
+    mode: str = Field(
+        default="deep",
+        description="Research mode: 'quick' or 'deep'.",
+    )
+
+    timeline: str = Field(
+        default="",
+        description="Optional publication year range, e.g. '2020-2026'.",
+    )
+
+    regional_focus: str = Field(
+        default="India",
+        description="Regional focus for comparative literature analysis.",
     )
 
     run_async: bool = Field(
         default=False,
-        description=(
-            "Reserved for future background execution. "
-            "Current implementation runs synchronously."
-        ),
+        description="If true, execute in background and poll /status for real progress.",
     )
 
 
@@ -394,46 +422,28 @@ def graph_information() -> Dict[str, Any]:
 )
 def list_research_runs() -> Dict[str, Any]:
     """
-    Return available research runs.
-
-    This currently reads from the in-memory run store.
+    Return available research runs from memory and SQLite persistence.
     """
-
-    runs: List[Dict[str, Any]] = []
+    init_db()
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for item in list_persisted_runs():
+        by_id[item["run_id"]] = item
 
     for run_id, state in RESEARCH_RUNS.items():
+        by_id[run_id] = {
+            "run_id": run_id,
+            "status": state.get("status"),
+            "topic": state.get("research_query"),
+            "domain": state.get("domain"),
+            "objective": state.get("objective"),
+            "mode": state.get("research_mode", "deep"),
+            "iteration": state.get("iteration", 0),
+            "current_agent": state.get("current_agent"),
+            "created_at": state.get("created_at"),
+            "updated_at": state.get("updated_at"),
+        }
 
-        runs.append(
-            {
-                "run_id": run_id,
-                "status": state.get(
-                    "status"
-                ),
-                "query": state.get(
-                    "query"
-                ),
-                "domain": state.get(
-                    "domain"
-                ),
-                "objective": state.get(
-                    "objective"
-                ),
-                "iteration": state.get(
-                    "iteration",
-                    0,
-                ),
-                "current_agent": state.get(
-                    "current_agent"
-                ),
-                "created_at": state.get(
-                    "created_at"
-                ),
-                "updated_at": state.get(
-                    "updated_at"
-                ),
-            }
-        )
-
+    runs = list(by_id.values())
     return {
         "count": len(runs),
         "runs": runs,
@@ -488,35 +498,79 @@ def start_research(
         )
 
     run_id = generate_run_id()
+    mode = (request.mode or "deep").strip().lower()
+    if mode not in {"quick", "deep"}:
+        mode = "deep"
 
-    logger.info(
-        "Starting ARDA research run: %s",
-        run_id,
+    created_at = datetime.now(timezone.utc).isoformat()
+    initial_state = create_research_state(
+        query=query,
+        domain=request.domain.strip(),
+        objective=request.objective.strip(),
+        constraints=request.constraints,
+        run_id=run_id,
+        created_at=created_at,
+        research_mode=mode,
+        timeline=request.timeline.strip(),
+        regional_focus=(request.regional_focus or "India").strip(),
     )
 
-    try:
+    logger.info("Starting ARDA research run: %s | mode=%s | async=%s", run_id, mode, request.run_async)
 
+    def _on_progress(live_state: ResearchState) -> None:
+        RESEARCH_RUNS[run_id] = dict(live_state)
+
+    if request.run_async:
+        RESEARCH_RUNS[run_id] = dict(initial_state)
+        save_run_state(RESEARCH_RUNS[run_id])
+
+        def _bg_worker() -> None:
+            register_progress_hook(run_id, _on_progress)
+            try:
+                final_state = run_research(
+                    query=query,
+                    domain=request.domain.strip(),
+                    objective=request.objective.strip(),
+                    constraints=request.constraints,
+                    initial_state=initial_state,
+                )
+                final_state["run_id"] = final_state.get("run_id") or run_id
+                RESEARCH_RUNS[run_id] = final_state
+                save_run_state(final_state)
+            except Exception as bg_exc:
+                logger.exception("Background ARDA run failed: %s", run_id)
+                cur = RESEARCH_RUNS.get(run_id, dict(initial_state))
+                cur["status"] = "failed"
+                errs = list(cur.get("errors") or [])
+                errs.append(str(bg_exc))
+                cur["errors"] = errs
+                RESEARCH_RUNS[run_id] = cur
+                save_run_state(cur)
+            finally:
+                unregister_progress_hook(run_id)
+
+        threading.Thread(target=_bg_worker, daemon=True).start()
+        return ResearchResponse(
+            run_id=run_id,
+            status="running",
+            message="ARDA research workflow started in background.",
+            created_at=created_at,
+        )
+
+    try:
+        register_progress_hook(run_id, _on_progress)
         state = run_research(
             query=query,
             domain=request.domain.strip(),
             objective=request.objective.strip(),
             constraints=request.constraints,
+            initial_state=initial_state,
         )
 
-        # Ensure a run ID exists even if the graph/state factory did
-        # not create one.
-        state["run_id"] = (
-            state.get("run_id")
-            or run_id
-        )
-
-        RESEARCH_RUNS[
-            state["run_id"]
-        ] = state
-
-        actual_run_id = state[
-            "run_id"
-        ]
+        state["run_id"] = state.get("run_id") or run_id
+        RESEARCH_RUNS[state["run_id"]] = state
+        actual_run_id = state["run_id"]
+        save_run_state(state)
 
         logger.info(
             "ARDA research run completed: %s | status=%s",
@@ -526,43 +580,39 @@ def start_research(
 
         return ResearchResponse(
             run_id=actual_run_id,
-            status=str(
-                state.get(
-                    "status",
-                    "completed",
-                )
-            ),
-            message=(
-                "ARDA research workflow completed."
-            ),
-            created_at=str(
-                state.get(
-                    "created_at",
-                    datetime.now(
-                        timezone.utc
-                    ).isoformat(),
-                )
-            ),
+            status=str(state.get("status", "completed")),
+            message="ARDA research workflow completed.",
+            created_at=str(state.get("created_at", created_at)),
         )
 
     except Exception as exc:
-
-        logger.exception(
-            "ARDA research run failed: %s",
-            run_id,
-        )
-
+        logger.exception("ARDA research run failed: %s", run_id)
         raise HTTPException(
             status_code=500,
-            detail=(
-                f"ARDA research execution failed: {exc}"
-            ),
+            detail=f"ARDA research execution failed: {exc}",
         ) from exc
+    finally:
+        unregister_progress_hook(run_id)
 
 
 # ============================================================================
 # GET RESEARCH RESULT
 # ============================================================================
+
+def _load_run_or_404(run_id: str) -> Dict[str, Any]:
+    state = RESEARCH_RUNS.get(run_id)
+    if state is None:
+        persisted = load_run_state(run_id)
+        if persisted is not None:
+            RESEARCH_RUNS[run_id] = persisted
+            state = persisted
+    if state is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Research run '{run_id}' was not found.",
+        )
+    return state
+
 
 @app.get(
     f"{API_PREFIX}/research/{{run_id}}"
@@ -573,22 +623,73 @@ def get_research_result(
     """
     Return the complete state for a research run.
     """
+    state = _load_run_or_404(run_id)
+    return serialize_state(state)
 
-    state = RESEARCH_RUNS.get(
-        run_id
+
+@app.get(
+    f"{API_PREFIX}/research/{{run_id}}/status"
+)
+def get_research_status(
+    run_id: str,
+) -> Dict[str, Any]:
+    """
+    Return real-time execution progress for a running or completed run.
+    """
+    state = _load_run_or_404(run_id)
+    stats = state.get("retrieval_stats") or {}
+    plan = state.get("research_plan") or {}
+    selected_cand = state.get("selected_candidate") or {}
+    return _json_safe(
+        {
+            "run_id": run_id,
+            "status": state.get("status"),
+            "mode": state.get("research_mode", "deep"),
+            "current_agent": state.get("current_agent", ""),
+            "completed_agents": state.get("completed_agents", []),
+            "iteration": state.get("iteration", 0),
+            "query_count": len(plan.get("academic_queries") or []) + len(plan.get("regional_queries") or []),
+            "discovered_count": stats.get("discovered_count", 0),
+            "unique_count": stats.get("unique_count", 0),
+            "selected_count": len(state.get("literature_papers") or []),
+            "evidence_count": len(state.get("structured_evidence") or state.get("retrieved_evidence") or []),
+            "gap_count": len(state.get("candidate_gaps") or []),
+            "candidate_count": len(state.get("candidate_directions") or []),
+            "selected_candidate": selected_cand.get("title", "") if isinstance(selected_cand, dict) else "",
+            "progress_log": state.get("progress_log", []),
+            "errors": state.get("errors", []),
+            "warnings": state.get("warnings", []),
+        }
     )
 
-    if state is None:
 
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Research run '{run_id}' was not found."
-            ),
-        )
+@app.get(
+    f"{API_PREFIX}/research/{{run_id}}/pdf"
+)
+def download_research_pdf(
+    run_id: str,
+) -> FileResponse:
+    """
+    Serve the generated A4 academic PDF report for a research run.
+    """
+    state = _load_run_or_404(run_id)
+    pdf_path_str = state.get("pdf_path")
+    pdf_path = Path(pdf_path_str) if pdf_path_str else None
+    if not pdf_path or not pdf_path.exists():
+        report_md = state.get("final_report") or ""
+        if not report_md:
+            raise HTTPException(
+                status_code=404,
+                detail="Report has not been generated for this run yet.",
+            )
+        pdf_path = generate_academic_pdf(state, report_md)
+        state["pdf_path"] = str(pdf_path)
+        save_run_state(state)
 
-    return serialize_state(
-        state
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        filename=pdf_path.name,
     )
 
 

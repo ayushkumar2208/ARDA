@@ -31,6 +31,8 @@ class LiteraturePaper(TypedDict, total=False):
     Represents a research paper retrieved during literature search.
     """
 
+    source_id: str
+    citation_number: int
     paper_id: str
     title: str
     authors: list[str]
@@ -38,8 +40,10 @@ class LiteraturePaper(TypedDict, total=False):
     publication_year: int | None
     venue: str
     url: str
+    pdf_url: str
     doi: str
     source: str
+    open_access: bool | None
     relevance_score: float
     citation_count: int | None
     keywords: list[str]
@@ -349,8 +353,27 @@ class ResearchState(TypedDict, total=False):
 
 
     # --------------------------------------------------------
-    # GENERAL METADATA
+    # GENERAL METADATA & DEEP RESEARCH EXTENSIONS
     # --------------------------------------------------------
+
+    research_mode: str
+    timeline: str
+    regional_focus: str
+    research_plan: dict[str, Any]
+    retrieval_stats: dict[str, Any]
+    citation_registry: list[dict[str, Any]]
+    structured_evidence: list[dict[str, Any]]
+    landscape_analysis: dict[str, Any]
+    global_research_landscape: dict[str, Any]
+    india_research_landscape: dict[str, Any]
+    india_vs_global: dict[str, Any]
+    candidate_directions: list[dict[str, Any]]
+    candidate_ranking: list[dict[str, Any]]
+    selected_candidate: dict[str, Any] | None
+    validation_mode: str
+    pdf_path: str | None
+    refinement_history: list[dict[str, Any]]
+    progress_log: list[dict[str, Any]]
 
     metadata: dict[str, Any]
 
@@ -367,6 +390,9 @@ def create_initial_state(
     run_id: str = "",
     created_at: str = "",
     max_iterations: int = 3,
+    research_mode: str = "deep",
+    timeline: str = "",
+    regional_focus: str = "India",
 ) -> ResearchState:
     """
     Create the initial state for a new ARDA research run.
@@ -448,6 +474,25 @@ def create_initial_state(
         completed_agents=[],
         errors=[],
         warnings=[],
+
+        research_mode=research_mode,
+        timeline=timeline,
+        regional_focus=regional_focus,
+        research_plan={},
+        retrieval_stats={},
+        citation_registry=[],
+        structured_evidence=[],
+        landscape_analysis={},
+        global_research_landscape={},
+        india_research_landscape={},
+        india_vs_global={},
+        candidate_directions=[],
+        candidate_ranking=[],
+        selected_candidate=None,
+        validation_mode="",
+        pdf_path=None,
+        refinement_history=[],
+        progress_log=[],
 
         metadata={},
     )
@@ -565,3 +610,53 @@ def complete_research(
     state["refinement_required"] = False
 
     return state
+
+
+# ============================================================
+# LIVE PROGRESS TRACKING
+# ============================================================
+
+_LIVE_PROGRESS_HOOKS: dict[str, Any] = {}
+
+
+def register_progress_hook(run_id: str, callback: Any) -> None:
+    """Register a callback invoked whenever progress_log updates."""
+    if run_id and callable(callback):
+        _LIVE_PROGRESS_HOOKS[run_id] = callback
+
+
+def unregister_progress_hook(run_id: str) -> None:
+    """Remove a registered progress callback."""
+    _LIVE_PROGRESS_HOOKS.pop(run_id, None)
+
+
+def append_progress_event(
+    state: ResearchState,
+    stage: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """
+    Append a real execution progress event to state['progress_log']
+    and notify any registered live listener.
+    """
+    from datetime import datetime, timezone
+
+    log = list(state.get("progress_log", []) or [])
+    event: dict[str, Any] = {
+        "stage": stage,
+        "message": message,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if details:
+        event["details"] = details
+    log.append(event)
+    state["progress_log"] = log
+
+    run_id = state.get("run_id", "")
+    hook = _LIVE_PROGRESS_HOOKS.get(run_id)
+    if hook is not None:
+        try:
+            hook(state)
+        except Exception:
+            pass

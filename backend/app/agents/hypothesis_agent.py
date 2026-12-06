@@ -45,6 +45,7 @@ from app.state import (
     ResearchState,
     add_error,
     add_warning,
+    append_progress_event,
     mark_agent_completed,
     mark_agent_started,
 )
@@ -559,7 +560,7 @@ def build_hypothesis_prompt(
     )
 
     query = _clean_text(
-        state.get("query")
+        state.get("research_query") or state.get("query")
     )
 
     objective = _clean_text(
@@ -571,7 +572,7 @@ def build_hypothesis_prompt(
     )
 
     gaps = _normalize_gaps(
-        state.get("gaps", [])
+        state.get("candidate_gaps") or state.get("gaps", [])
     )
 
     findings = _as_list(
@@ -580,12 +581,20 @@ def build_hypothesis_prompt(
     )
 
     methods = _as_list(
-        state.get("methods")
+        state.get("common_methods") or state.get("methods")
     )
 
     limitations = _as_list(
-        state.get("limitations")
+        state.get("limitations_found") or state.get("limitations")
     )
+
+    selected_candidate = state.get("selected_candidate") or {}
+    if isinstance(selected_candidate, dict) and selected_candidate.get("title"):
+        findings = [
+            f"Selected Candidate Direction: {selected_candidate.get('title')} — "
+            f"Research Question: {selected_candidate.get('research_question', '')} — "
+            f"Proposed Approach: {selected_candidate.get('proposed_approach', '')}"
+        ] + list(findings)
 
     previous_hypotheses = _as_list(
         state.get("hypotheses")
@@ -1105,7 +1114,7 @@ def run_hypothesis_agent(
         # --------------------------------------------------------------
 
         query = _clean_text(
-            state.get("query")
+            state.get("research_query") or state.get("query")
         )
 
         objective = _clean_text(
@@ -1117,30 +1126,42 @@ def run_hypothesis_agent(
                 "Research query or objective is required."
             )
 
-        # --------------------------------------------------------------
-        # RAG retrieval
-        # --------------------------------------------------------------
+        research_mode = (_clean_text(state.get("research_mode")) or "deep").lower()
+        if research_mode == "quick":
+            state["hypotheses"] = state.get("hypotheses") or []
+            state["updated_at"] = datetime.now(timezone.utc).isoformat()
+            mark_agent_completed(state, AGENT_NAME)
+            return state
 
-        retriever = (
-            retriever
-            or get_retriever()
+        append_progress_event(
+            state,
+            "hypothesis_generation",
+            "Formulating research question and testable hypothesis...",
         )
 
-        retrieval_query = (
-            build_hypothesis_retrieval_query(
-                state
-            )
-        )
+        # --------------------------------------------------------------
+        # RAG retrieval (graceful fallback if vector store is empty)
+        # --------------------------------------------------------------
 
-        retrieval_response = (
-            retriever.retrieve_with_fallback(
+        retrieval_query = build_hypothesis_retrieval_query(state)
+
+        try:
+            retriever = retriever or get_retriever()
+            retrieval_response = retriever.retrieve_with_fallback(
                 query=retrieval_query,
                 top_k=RAG_TOP_K,
-                similarity_threshold=(
-                    RAG_SIMILARITY_THRESHOLD
-                ),
+                similarity_threshold=RAG_SIMILARITY_THRESHOLD,
             )
-        )
+        except Exception as rag_exc:
+            logger.warning("RAG retrieval fallback in hypothesis_agent: %s", rag_exc)
+            retrieval_response = RetrievalResponse(
+                query=retrieval_query,
+                context="",
+                sources=[],
+                total_results=0,
+                top_k=RAG_TOP_K,
+                similarity_threshold=RAG_SIMILARITY_THRESHOLD,
+            )
 
         # --------------------------------------------------------------
         # Warn if evidence is weak
@@ -1185,6 +1206,8 @@ def run_hypothesis_agent(
         # --------------------------------------------------------------
 
         state["hypotheses"] = hypotheses
+        if hypotheses:
+            state["selected_hypothesis"] = hypotheses[0]
 
         # --------------------------------------------------------------
         # Store RAG information in ResearchState
