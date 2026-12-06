@@ -14,7 +14,13 @@ from app.state import (
     mark_agent_started,
 )
 from app.tools.academic_report_builder import build_comprehensive_academic_report
+from app.tools.citation_registry import (
+    format_citation_numbers,
+    format_reference_line,
+    resolve_inline_source_ids,
+)
 from app.tools.pdf_generator import generate_academic_pdf
+from app.tools.text_sanitizer import sanitize_academic_text
 
 
 logger = logging.getLogger(__name__)
@@ -220,138 +226,49 @@ def _build_literature_section(
     )
 
     lines = [
-        "## 2. Literature Research",
+        "## 2. Retrieved Literature",
         "",
         _format_key_value(
             "Literature Query",
-            state.get(
-                "literature_query",
-                "",
-            ),
+            state.get("literature_query", ""),
         ),
         "",
         _format_key_value(
-            "Papers Retrieved",
+            "Papers Selected",
             len(papers),
         ),
         "",
     ]
 
     if not papers:
-        lines.extend(
-            [
-                "No literature papers were retrieved.",
-                "",
-            ]
-        )
+        lines.extend(["No literature papers were retrieved.", ""])
+        return "\n".join(lines)
 
-        return "\n".join(
-            lines
-        )
-
-    lines.append(
-        "### Retrieved Literature"
+    lines.extend(
+        [
+            "| Ref | Paper | Year | Provider | Relevance | Source |",
+            "|---|---|---:|---|---:|---|",
+        ]
     )
+
+    for index, paper in enumerate(papers, start=1):
+        cite_num = paper.get("citation_number") or index
+        title = sanitize_academic_text(paper.get("title", "")).replace("|", "/") or "Untitled Paper"
+        year = paper.get("publication_year") or "n.d."
+        source = sanitize_academic_text(paper.get("source", "")) or "unknown"
+        relevance = paper.get("relevance_score")
+        rel_str = f"{relevance:.2f}" if isinstance(relevance, (int, float)) else "-"
+        url = sanitize_academic_text(paper.get("url", ""))
+        doi = sanitize_academic_text(paper.get("doi", ""))
+        if not url and doi and doi != "DOI unavailable":
+            url = f"https://doi.org/{doi}"
+        link_str = f"[Link]({url})" if url else "Unavailable"
+        lines.append(
+            f"| [{cite_num}] | {title} | {year} | {source} | {rel_str} | {link_str} |"
+        )
 
     lines.append("")
-
-    for index, paper in enumerate(
-        papers,
-        start=1,
-    ):
-        title = _clean_text(
-            paper.get(
-                "title",
-                "",
-            )
-        )
-
-        authors = paper.get(
-            "authors",
-            [],
-        )
-
-        author_text = ", ".join(
-            _clean_text(author)
-            for author in authors
-            if _clean_text(author)
-        )
-
-        year = paper.get(
-            "publication_year"
-        )
-
-        source = _clean_text(
-            paper.get(
-                "source",
-                "",
-            )
-        )
-
-        url = _clean_text(
-            paper.get(
-                "url",
-                "",
-            )
-        )
-
-        relevance = paper.get(
-            "relevance_score"
-        )
-
-        lines.append(
-            f"### {index}. {title or 'Untitled Paper'}"
-        )
-
-        if author_text:
-            lines.append(
-                f"**Authors:** {author_text}"
-            )
-
-        if year:
-            lines.append(
-                f"**Year:** {year}"
-            )
-
-        if source:
-            lines.append(
-                f"**Source:** {source}"
-            )
-
-        if relevance is not None:
-            lines.append(
-                f"**Relevance Score:** {relevance}"
-            )
-
-        if url:
-            lines.append(
-                f"**URL:** {url}"
-            )
-
-        abstract = _multiline_text(
-            paper.get(
-                "abstract",
-                "",
-            )
-        )
-
-        if abstract:
-            lines.append("")
-            lines.append(
-                "**Abstract:**"
-            )
-            lines.append(
-                _truncate(
-                    abstract,
-                    2000,
-                )
-            )
-
-        lines.append("")
-
-    return "\n".join(
-        lines
-    )
+    return "\n".join(lines)
 
 
 # ============================================================
@@ -362,150 +279,61 @@ def _build_literature_section(
 def _build_evidence_section(
     state: ResearchState,
 ) -> str:
-    evidence = state.get(
-        "retrieved_evidence",
-        [],
-    )
-
-    key_findings = state.get(
-        "key_findings",
-        [],
-    )
-
-    common_methods = state.get(
-        "common_methods",
-        [],
-    )
-
-    limitations = state.get(
-        "limitations_found",
-        [],
-    )
-
-    unresolved = state.get(
-        "unresolved_problems",
-        [],
-    )
-
-    evidence_quality = state.get(
-        "evidence_quality_score"
-    )
+    evidence = state.get("retrieved_evidence", [])
+    structured = state.get("structured_evidence") or []
+    registry = state.get("citation_registry") or []
+    thematic = (state.get("metadata") or {}).get("thematic_synthesis") or []
+    key_findings = state.get("key_findings", [])
+    common_methods = state.get("common_methods", [])
+    evidence_quality = state.get("evidence_quality_score")
 
     lines = [
-        "## 3. Evidence Analysis",
+        "## 3. Synthesized Evidence & Key Findings",
         "",
-        _format_key_value(
-            "Evidence Items",
-            len(evidence),
-        ),
+        _format_key_value("Evidence Items Analysed", len(evidence)),
         "",
         _format_key_value(
             "Evidence Quality Score",
-            (
-                evidence_quality
-                if evidence_quality is not None
-                else "Not calculated"
-            ),
-        ),
-        "",
-        "### Key Findings",
-        "",
-        _format_list(
-            key_findings
-        ),
-        "",
-        "### Common Methods",
-        "",
-        _format_list(
-            common_methods
-        ),
-        "",
-        "### Reported Limitations",
-        "",
-        _format_list(
-            limitations
-        ),
-        "",
-        "### Unresolved Problems",
-        "",
-        _format_list(
-            unresolved
+            evidence_quality if evidence_quality is not None else "Not calculated",
         ),
         "",
     ]
 
-    if evidence:
-        lines.extend(
-            [
-                "### Retrieved Evidence",
-                "",
-            ]
-        )
-
-        for index, item in enumerate(
-            evidence,
-            start=1,
-        ):
-            paper_title = _clean_text(
-                item.get(
-                    "paper_title",
-                    "",
-                )
-            )
-
-            text = _truncate(
-                _multiline_text(
-                    item.get(
-                        "text",
-                        "",
-                    )
-                ),
-                1200,
-            )
-
-            source = _clean_text(
-                item.get(
-                    "source",
-                    "",
-                )
-            )
-
-            section = _clean_text(
-                item.get(
-                    "section",
-                    "",
-                )
-            )
-
-            lines.append(
-                f"**Evidence {index}**"
-            )
-
-            if paper_title:
-                lines.append(
-                    f"- Paper: {paper_title}"
-                )
-
-            if source:
-                lines.append(
-                    f"- Source: {source}"
-                )
-
-            if section:
-                lines.append(
-                    f"- Section: {section}"
-                )
-
-            if text:
-                lines.append(
-                    f"- Text: {text}"
-                )
-
+    if thematic:
+        lines.append("### Thematic Synthesis")
+        lines.append("")
+        for t_idx, theme in enumerate(thematic, start=1):
+            t_name = sanitize_academic_text(theme.get("theme", "")) or f"Theme {t_idx}"
+            t_syn = sanitize_academic_text(theme.get("synthesis", ""))
+            cites = format_citation_numbers(theme.get("supporting_source_ids"), registry)
+            lines.append(f"#### Theme {t_idx} — {t_name}")
+            lines.append("")
+            lines.append(f"{t_syn} {cites}".strip())
             lines.append("")
 
-    return "\n".join(
-        lines
-    )
+    if structured:
+        lines.extend(
+            [
+                "### Structured Evidence Summary",
+                "",
+                "| Ref | Method | Key Finding | Important Limitation |",
+                "|---|---|---|---|",
+            ]
+        )
+        for ev in structured[:12]:
+            cite = format_citation_numbers([ev.get("source_id", "")], registry) or f"[{ev.get('source_id', '')}]"
+            meth = sanitize_academic_text(ev.get("methodology", ""))[:55].replace("|", "/")
+            find = sanitize_academic_text(ev.get("important_findings", ""))[:95].replace("|", "/")
+            lim = sanitize_academic_text(ev.get("limitations", ""))[:80].replace("|", "/")
+            lines.append(f"| {cite} | {meth} | {find} | {lim} |")
+        lines.append("")
+    elif key_findings:
+        lines.extend(["### Key Findings", "", _format_list(key_findings[:8]), ""])
+
+    if common_methods:
+        lines.extend(["### Domain Methods Observed", "", _format_list(common_methods), ""])
+
+    return "\n".join(lines)
 
 
 # ============================================================
@@ -584,10 +412,29 @@ def _build_gap_section(
             )
         )
 
+        if isinstance(confidence, (int, float)):
+            c_val = float(confidence)
+            if c_val >= 0.90:
+                band = "Very strong multi-source evidence"
+            elif c_val >= 0.80:
+                band = "Strong evidence"
+            elif c_val >= 0.65:
+                band = "Moderate evidence"
+            else:
+                band = "Limited evidence"
+            conf_str = f"{c_val:.2f} ({band})"
+        else:
+            conf_str = str(confidence)
+
+        cites = format_citation_numbers(
+            gap.get("supporting_source_ids"),  # type: ignore[arg-type]
+            state.get("citation_registry") or [],
+        )
+
         lines.extend(
             [
                 f"### {index}. "
-                f"{title or 'Untitled Gap'}",
+                f"{title or 'Untitled Gap'} {cites}".strip(),
                 "",
                 f"**Gap ID:** "
                 f"{_clean_text(gap.get('gap_id', ''))}",
@@ -595,8 +442,8 @@ def _build_gap_section(
                 "**Description:**",
                 description or "Not specified.",
                 "",
-                f"**Candidate Confidence:** "
-                f"{confidence}",
+                f"**Evidence Support Confidence:** "
+                f"{conf_str}",
                 "",
             ]
         )
@@ -1584,16 +1431,31 @@ def _build_report(
             state
         ),
         "",
+        _build_system_status_section(
+            state
+        ),
+        "",
         "## 11. Final Conclusion",
         "",
         _build_final_conclusion(
             state
         ),
         "",
-        _build_system_status_section(
-            state
-        ),
-        "",
+    ]
+
+    registry = state.get("citation_registry") or []
+    if registry:
+        sections.extend(
+            [
+                "## 12. References",
+                "",
+                "\n\n".join(format_reference_line(entry) for entry in registry),
+                "",
+            ]
+        )
+
+    sections.extend(
+        [
         "---",
         "",
         "## Research Integrity Note",
@@ -1610,10 +1472,10 @@ def _build_report(
         ),
         "",
     ]
-
-    return "\n".join(
-        sections
     )
+
+    raw_report = "\n".join(sections)
+    return resolve_inline_source_ids(raw_report, registry)
 
 
 # ============================================================
@@ -1635,8 +1497,8 @@ def _validate_report(
     required_sections = [
         "# ARDA Research Report",
         "## 1. Research Overview",
-        "## 2. Literature Research",
-        "## 3. Evidence Analysis",
+        "## 2. Retrieved Literature",
+        "## 3. Synthesized Evidence & Key Findings",
         "## 4. Research Gap Analysis",
         "## 5. Research Hypothesis",
         "## 6. Experiment Design",

@@ -15,6 +15,7 @@ from app.config import (
     SEMANTIC_SCHOLAR_API_KEY,
 )
 from app.state import LiteraturePaper
+from app.tools.text_sanitizer import sanitize_academic_text
 
 
 logger = logging.getLogger(__name__)
@@ -65,15 +66,15 @@ _SESSION.headers.update(
 
 def _normalize_text(value: Any) -> str:
     """
-    Convert an arbitrary value into a clean string.
+    Convert an arbitrary value into a clean, tag-free string.
     """
     if value is None:
         return ""
 
     if isinstance(value, str):
-        return re.sub(r"\s+", " ", value).strip()
+        return sanitize_academic_text(value)
 
-    return str(value).strip()
+    return sanitize_academic_text(str(value))
 
 
 def _normalize_title(title: str) -> str:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,6 +14,11 @@ from app.state import (
     mark_agent_started,
 )
 from app.tools.gemini_client import generate_json, is_gemini_configured
+from app.tools.text_sanitizer import (
+    is_false_positive_limitation,
+    sanitize_academic_text,
+    split_sentences_safe,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -40,12 +46,7 @@ def _utc_now() -> str:
 def _clean_text(
     value: Any,
 ) -> str:
-    if value is None:
-        return ""
-
-    return " ".join(
-        str(value).split()
-    ).strip()
+    return sanitize_academic_text(value)
 
 
 def _truncate(
@@ -208,16 +209,11 @@ def _extract_key_findings(
         if not text:
             continue
 
-        finding = text
-
-        if title:
-            finding = (
-                f"{title}: {text}"
-            )
-
+        sentences = split_sentences_safe(text)
+        concise_text = " ".join(sentences[:2]) if sentences else text
         finding = _truncate(
-            finding,
-            500,
+            f"{title}: {concise_text}" if title else concise_text,
+            320,
         )
 
         if finding not in findings:
@@ -233,15 +229,37 @@ def _extract_key_findings(
 # ============================================================
 
 
+_ARDA_INFRA_TERMS = {
+    "rag",
+    "langgraph",
+    "fastapi",
+    "chromadb",
+    "gemini",
+    "citation registry",
+}
+
+
+def _filter_domain_methods(methods: list[str]) -> list[str]:
+    """Remove ARDA pipeline vocabulary from extracted domain methods."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for m in methods:
+        val = _clean_text(m)
+        low = val.lower()
+        if not val or low in _ARDA_INFRA_TERMS:
+            continue
+        if low not in seen:
+            seen.add(low)
+            cleaned.append(val)
+    return cleaned
+
+
 def _extract_methods(
     state: ResearchState,
 ) -> list[str]:
     """
-    Build a lightweight list of methods explicitly represented
-    in retrieved literature metadata/abstracts.
-
-    This is intentionally heuristic. A later LLM-based
-    analysis stage can replace or enrich it.
+    Build a lightweight list of domain methods explicitly represented
+    in retrieved literature metadata/abstracts using word-boundary matching.
     """
     papers = state.get(
         "literature_papers",
@@ -260,7 +278,7 @@ def _extract_methods(
         "fine-tuning",
         "fine tuning",
         "retrieval augmented generation",
-        "rag",
+        "retrieval-augmented generation",
         "classification",
         "regression",
         "clustering",
@@ -279,30 +297,16 @@ def _extract_methods(
     for paper in papers:
         text = " ".join(
             [
-                _clean_text(
-                    paper.get(
-                        "title",
-                        "",
-                    )
-                ),
-                _clean_text(
-                    paper.get(
-                        "abstract",
-                        "",
-                    )
-                ),
+                _clean_text(paper.get("title", "")),
+                _clean_text(paper.get("abstract", "")),
             ]
         ).lower()
 
         for keyword in method_keywords:
-            if keyword in text:
-                discovered.add(
-                    keyword
-                )
+            if re.search(rf"\b{re.escape(keyword)}\b", text):
+                discovered.add(keyword)
 
-    return sorted(
-        discovered
-    )
+    return _filter_domain_methods(sorted(discovered))
 
 
 # ============================================================
@@ -315,9 +319,8 @@ def _extract_limitations(
 ) -> list[str]:
     """
     Identify explicit limitation-related statements from
-    retrieved abstracts.
-
-    These are candidate limitations, not final research gaps.
+    retrieved abstracts using decimal/abbreviation-safe sentence splitting
+    and false-positive filtering.
     """
     papers = state.get(
         "literature_papers",
@@ -331,65 +334,50 @@ def _extract_limitations(
         "challenges",
         "future work",
         "future research",
-        "however",
-        "despite",
         "remains difficult",
         "remains challenging",
+        "remains unclear",
         "lack of",
-        "limited",
+        "lacks",
+        "insufficient",
         "scarcity",
         "shortcoming",
+        "drawback",
+        "bottleneck",
+        "not validated",
+        "small sample",
+        "limited dataset",
+        "limited data",
     ]
 
     limitations: list[str] = []
 
     for paper in papers:
-        title = _clean_text(
-            paper.get(
-                "title",
-                "",
-            )
-        )
-
-        abstract = _clean_text(
-            paper.get(
-                "abstract",
-                "",
-            )
-        )
+        title = _clean_text(paper.get("title", ""))
+        abstract = _clean_text(paper.get("abstract", ""))
 
         if not abstract:
             continue
 
-        sentences = [
-            sentence.strip()
-            for sentence in abstract.split(
-                "."
-            )
-            if sentence.strip()
-        ]
+        sentences = split_sentences_safe(abstract)
 
         for sentence in sentences:
+            if is_false_positive_limitation(sentence):
+                continue
+
             lowered = sentence.lower()
 
             if any(
-                term in lowered
+                re.search(rf"\b{re.escape(term)}\b", lowered)
                 for term in limitation_terms
             ):
-                text = _truncate(
-                    sentence,
-                    400,
-                )
+                text = _truncate(sentence, 400)
 
                 if title:
-                    text = (
-                        f"{title}: {text}"
-                    )
+                    text = f"{title}: {text}"
 
                 if text not in limitations:
-                    limitations.append(
-                        text
-                    )
+                    limitations.append(text)
 
     return limitations
 
@@ -843,6 +831,67 @@ Return ONLY valid JSON:
     return reg, comp
 
 
+def _synthesize_thematic_findings_llm(
+    state: ResearchState,
+    structured_evidence: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Synthesize 2-4 cross-paper thematic findings from structured evidence.
+    """
+    if not is_gemini_configured() or not structured_evidence:
+        return []
+
+    ev_lines = []
+    for ev in structured_evidence[:16]:
+        sid = ev.get("source_id", "")
+        ev_lines.append(
+            f"[{sid}] {ev.get('title', '')} | Theme: {ev.get('research_theme', '')} | "
+            f"Method: {ev.get('methodology', '')} | Finding: {ev.get('important_findings', '')} | "
+            f"Limitation: {ev.get('limitations', '')}"
+        )
+
+    prompt = f"""
+You are ARDA's Thematic Evidence Synthesis Module.
+Topic: {_clean_text(state.get("research_query"))}
+
+Synthesize the structured paper evidence below into 2 to 4 overarching themes.
+Do NOT summarize papers one-by-one. Synthesize across multiple papers and cite supporting [paper_XXX] IDs.
+
+Evidence:
+{chr(10).join(ev_lines)}
+
+Return ONLY a JSON array of objects:
+[
+  {{
+    "theme": "Short descriptive theme title",
+    "synthesis": "2-3 sentence cross-paper synthesis citing [paper_XXX].",
+    "supporting_source_ids": ["paper_001", "paper_004"]
+  }}
+]
+""".strip()
+
+    parsed = generate_json(prompt, temperature=0.2, default=[])
+    if isinstance(parsed, dict) and isinstance(parsed.get("themes"), list):
+        parsed = parsed["themes"]
+    if not isinstance(parsed, list):
+        return []
+
+    themes: list[dict[str, Any]] = []
+    for t in parsed[:5]:
+        if not isinstance(t, dict) or not _clean_text(t.get("theme")):
+            continue
+        themes.append(
+            {
+                "theme": _clean_text(t.get("theme")),
+                "synthesis": _clean_text(t.get("synthesis")),
+                "supporting_source_ids": [
+                    _clean_text(s) for s in (t.get("supporting_source_ids") or []) if _clean_text(s)
+                ],
+            }
+        )
+    return themes
+
+
 def run_analysis_agent(
     state: ResearchState,
 ) -> ResearchState:
@@ -979,14 +1028,15 @@ def run_analysis_agent(
         )
 
         # ----------------------------------------------------
-        # DEEP RESEARCH: STRUCTURED EVIDENCE + LANDSCAPES
+        # STRUCTURED EVIDENCE + THEMATIC SYNTHESIS (QUICK & DEEP)
         # ----------------------------------------------------
         research_mode = (_clean_text(state.get("research_mode")) or "deep").lower()
-        if research_mode != "quick" and is_gemini_configured():
-            structured = _extract_structured_evidence_llm(state, papers)
+        if is_gemini_configured():
+            # In Quick mode, extract structured evidence on up to 12 papers in 1-2 fast calls
+            subset = papers[:12] if research_mode == "quick" else papers
+            structured = _extract_structured_evidence_llm(state, subset)
             if structured:
                 state["structured_evidence"] = structured
-                # Enrich key_findings, common_methods, limitations_found from structured evidence
                 llm_findings = [
                     f"{ev.get('important_findings')} [{ev.get('source_id')}]"
                     for ev in structured
@@ -997,12 +1047,14 @@ def run_analysis_agent(
                     state["key_findings"] = llm_findings
                     findings = llm_findings
 
-                llm_methods = [
-                    _clean_text(ev.get("methodology"))
-                    for ev in structured
-                    if _clean_text(ev.get("methodology"))
-                    and "not specified" not in _clean_text(ev.get("methodology")).lower()
-                ][:10]
+                llm_methods = _filter_domain_methods(
+                    [
+                        _clean_text(ev.get("methodology"))
+                        for ev in structured
+                        if _clean_text(ev.get("methodology"))
+                        and "not specified" not in _clean_text(ev.get("methodology")).lower()
+                    ]
+                )[:10]
                 if llm_methods:
                     state["common_methods"] = llm_methods
                     methods = llm_methods
@@ -1012,12 +1064,20 @@ def run_analysis_agent(
                     for ev in structured
                     if _clean_text(ev.get("limitations"))
                     and "not specified" not in _clean_text(ev.get("limitations")).lower()
+                    and not is_false_positive_limitation(_clean_text(ev.get("limitations")))
                 ][:10]
                 if llm_limits:
                     state["limitations_found"] = llm_limits
                     state["unresolved_problems"] = list(llm_limits)
                     limitations = llm_limits
 
+                thematic = _synthesize_thematic_findings_llm(state, structured)
+                if thematic:
+                    meta_tmp = dict(state.get("metadata", {}) or {})
+                    meta_tmp["thematic_synthesis"] = thematic
+                    state["metadata"] = meta_tmp
+
+        if research_mode != "quick" and is_gemini_configured():
             append_progress_event(
                 state,
                 "landscape_mapping",

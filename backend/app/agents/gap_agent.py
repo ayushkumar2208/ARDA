@@ -13,6 +13,7 @@ from app.state import (
     mark_agent_started,
 )
 from app.tools.gemini_client import generate_json, is_gemini_configured
+from app.tools.text_sanitizer import is_false_positive_limitation, sanitize_academic_text
 
 
 logger = logging.getLogger(__name__)
@@ -40,12 +41,7 @@ def _utc_now() -> str:
 def _clean_text(
     value: Any,
 ) -> str:
-    if value is None:
-        return ""
-
-    return " ".join(
-        str(value).split()
-    ).strip()
+    return sanitize_academic_text(value)
 
 
 def _normalize_for_comparison(
@@ -302,49 +298,49 @@ def _calculate_gap_confidence(
     gap: ResearchGap,
 ) -> float:
     """
-    Calculate a transparent candidate-gap confidence
-    based on available supporting information.
+    Calculate a transparent heuristic Evidence Support Confidence (0.50-0.92).
 
-    This is not a statistical probability and must not be
-    interpreted as proof of novelty.
+    Factors:
+    - Number of independent supporting papers
+    - Explicitness of why_gap_exists / unresolved_problem
+    - Presence of a concrete research_opportunity
+
+    This is NOT a calibrated statistical probability or proof of novelty.
     """
-    score = 0.0
+    source_ids = [
+        _clean_text(s)
+        for s in (gap.get("supporting_source_ids") or [])  # type: ignore[arg-type]
+        if _clean_text(s)
+    ]
+    evidence = [
+        _clean_text(e)
+        for e in (gap.get("supporting_evidence") or [])
+        if _clean_text(e)
+    ]
+    support_count = max(len(set(source_ids)), len(set(evidence)))
 
-    description = _clean_text(
-        gap.get(
-            "description",
-            "",
-        )
-    )
+    if support_count >= 4:
+        base = 0.84
+    elif support_count == 3:
+        base = 0.77
+    elif support_count == 2:
+        base = 0.69
+    elif support_count == 1:
+        base = 0.56
+    else:
+        base = 0.48
 
-    evidence = gap.get(
-        "supporting_evidence",
-        [],
-    )
+    if _clean_text(gap.get("why_gap_exists")) or _clean_text(gap.get("unresolved_problem")):
+        base += 0.04
+    if _clean_text(gap.get("research_opportunity")):
+        base += 0.03
 
-    reasoning = _clean_text(
-        gap.get(
-            "novelty_reasoning",
-            "",
-        )
-    )
+    # Blend gently if Gemini supplied a prior confidence in [0.50, 0.92]
+    prior = gap.get("confidence")
+    if isinstance(prior, (int, float)) and 0.45 <= float(prior) <= 0.95:
+        base = base * 0.65 + float(prior) * 0.35
 
-    if description:
-        score += 0.30
-
-    if evidence:
-        score += 0.40
-
-    if reasoning:
-        score += 0.30
-
-    return round(
-        min(
-            score,
-            1.0,
-        ),
-        2,
-    )
+    return round(max(0.45, min(base, 0.92)), 2)
 
 
 # ============================================================
@@ -857,44 +853,69 @@ def run_gap_agent(
         research_mode = (_clean_text(state.get("research_mode")) or "deep").lower()
         gaps: list[ResearchGap] = []
 
-        if research_mode != "quick" and is_gemini_configured():
+        if is_gemini_configured():
             append_progress_event(
                 state,
                 "gap_identification",
-                "Identifying evidence-backed research gaps...",
+                "Synthesizing clustered, evidence-backed research gaps...",
             )
             gaps = _generate_deep_gaps_llm(state)
 
         gap_index = len(gaps) + 1
 
         if not gaps:
-            # Deterministic fallback from explicit limitations
+            # Conservative fallback: filter false positives, deduplicate, and cap at 5
+            warnings = list(state.get("warnings", []) or [])
+            if is_gemini_configured():
+                warnings.append(
+                    "Automated gap synthesis was unavailable; conservative evidence extraction was used."
+                )
+                state["warnings"] = warnings
+
             for limitation in limitations:
+                if is_false_positive_limitation(limitation):
+                    continue
                 gap = _build_gap_from_limitation(
                     limitation=limitation,
                     index=gap_index,
                     state=state,
                 )
+                # Replace generic title with a concise topic-derived phrase
+                snippet = limitation.split(":", 1)[-1].strip()
+                words = [w for w in snippet.split() if len(w) > 2][:7]
+                if words:
+                    gap["title"] = _truncate(" ".join(words).rstrip(".,;:") + " (Conservative Extraction)", 110)
                 gaps.append(gap)
                 gap_index += 1
+                if len(gaps) >= 5:
+                    break
 
-            for problem in unresolved:
-                normalized_problem = _normalize_for_comparison(problem)
-                already_present = any(
-                    normalized_problem in _normalize_for_comparison(evidence_text)
-                    or _normalize_for_comparison(evidence_text) in normalized_problem
-                    for gap in gaps
-                    for evidence_text in gap.get("supporting_evidence", [])
-                )
-                if already_present:
-                    continue
-                gap = _build_gap_from_limitation(
-                    limitation=problem,
-                    index=gap_index,
-                    state=state,
-                )
-                gaps.append(gap)
-                gap_index += 1
+            if len(gaps) < 5:
+                for problem in unresolved:
+                    if is_false_positive_limitation(problem):
+                        continue
+                    normalized_problem = _normalize_for_comparison(problem)
+                    already_present = any(
+                        normalized_problem in _normalize_for_comparison(evidence_text)
+                        or _normalize_for_comparison(evidence_text) in normalized_problem
+                        for gap in gaps
+                        for evidence_text in gap.get("supporting_evidence", [])
+                    )
+                    if already_present:
+                        continue
+                    gap = _build_gap_from_limitation(
+                        limitation=problem,
+                        index=gap_index,
+                        state=state,
+                    )
+                    snippet = problem.split(":", 1)[-1].strip()
+                    words = [w for w in snippet.split() if len(w) > 2][:7]
+                    if words:
+                        gap["title"] = _truncate(" ".join(words).rstrip(".,;:") + " (Conservative Extraction)", 110)
+                    gaps.append(gap)
+                    gap_index += 1
+                    if len(gaps) >= 5:
+                        break
 
         # If no explicit limitations exist, create one
         # methodological opportunity rather than inventing
